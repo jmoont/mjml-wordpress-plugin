@@ -695,3 +695,81 @@ body.mjml-eb-resizing #mjml-preview-frame { pointer-events: none; }
 	padding: 16px;
 }
 .mjml-eb-impexp-block h3 { margin-top: 0; }
+
+/* ── Newsletter-doc importer ─────────────────────────────────────────────── */
+.mjml-doc-import[hidden] { display: none; }
+.mjml-doc-import {
+	position: fixed;
+	inset: 0;
+	z-index: 100000;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+.mjml-doc-import-backdrop {
+	position: absolute;
+	inset: 0;
+	background: rgba( 0, 0, 0, 0.5 );
+}
+.mjml-doc-import-dialog {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	width: min( 760px, calc( 100vw - 40px ) );
+	max-height: calc( 100vh - 80px );
+	padding: 20px 24px 16px;
+	background: #fff;
+	border-radius: 6px;
+	box-shadow: 0 10px 40px rgba( 0, 0, 0, 0.3 );
+}
+.mjml-doc-import-dialog h2 { margin: 0 0 4px; }
+.mjml-doc-import-help { margin: 0 0 12px; color: #50575e; }
+
+/* The paste target. contenteditable has no placeholder of its own, so draw one
+   from the data attribute and drop it as soon as anything is in there. */
+.mjml-doc-import-paste {
+	min-height: 120px;
+	max-height: 260px;
+	overflow: auto;
+	padding: 10px 12px;
+	border: 1px solid #8c8f94;
+	border-radius: 4px;
+	background: #fff;
+	font-size: 13px;
+	line-height: 1.5;
+}
+.mjml-doc-import-paste:focus {
+	border-color: #2271b1;
+	box-shadow: 0 0 0 1px #2271b1;
+	outline: 2px solid transparent;
+}
+.mjml-doc-import-paste:empty::before {
+	content: attr( data-placeholder );
+	color: #8c8f94;
+}
+/* Pasted Docs tables arrive with their own widths — keep them inside the box. */
+.mjml-doc-import-paste table { width: 100% !important; table-layout: fixed; }
+.mjml-doc-import-paste td { word-break: break-word; }
+
+.mjml-doc-import-report {
+	margin-top: 12px;
+	padding: 12px 14px;
+	overflow: auto;
+	background: #f6f7f7;
+	border-left: 4px solid #72aee6;
+	border-radius: 2px;
+	font-size: 13px;
+}
+.mjml-doc-import-report p { margin: 0 0 6px; }
+.mjml-doc-import-report ul { margin: 0 0 4px 18px; list-style: disc; }
+.mjml-doc-import-error { color: #b32d2e; }
+.mjml-doc-import-skipped { color: #996800; }
+
+.mjml-doc-import-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 16px;
+}
+.mjml-doc-import-spacer { flex: 1; }
+.mjml-doc-import-replace { color: #50575e; }
