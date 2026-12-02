@@ -4,7 +4,7 @@ Tags: mjml, email, templates, newsletter
 Requires at least: 5.8
 Tested up to: 6.5
 Requires PHP: 7.4
-Stable tag: 2.4.26
+Stable tag: 2.4.27
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -74,12 +74,25 @@ Yes. The preview iframe runs with `sandbox="allow-same-origin"` only — scripts
 
 == Changelog ==
 
-= 2.4.26 =
-* The single-column Service List block's items now drag to reorder and duplicate, matching Two-Col Services and the Shabbat Times block — previously they could only be hidden or deleted. Sub-heading rows drag and duplicate too.
-
-= 2.4.25 =
+= 2.4.27 =
 * Shabbat Times: each time row now drags to reorder, duplicates and hides exactly as a service item does. The drag handle reorders the list, the copy button inserts a duplicate directly beneath, and the eye button greys the row out and leaves it out of the compiled email without deleting it.
 * Shabbat Times: time rows gained a second free-text field that renders **after** the time, in italics like the existing detail field (e.g. "Shabbat Begins 8.09pm *in the Beis Midrash*"). It only appears in the output when filled, and "Clear content" blanks it alongside the time.
+* The single-column Service List block's items now drag to reorder and duplicate, matching Two-Col Services and the Shabbat Times block — previously they could only be hidden or deleted. Sub-heading rows drag and duplicate too.
+
+= 2.4.26 =
+* New: **Import from doc**, under the … menu in the editor. Open a week's tab in the BES newsletter doc, select from "This Shabbat" down to the last box, copy, and paste it in — the whole email is built from it. The paste target keeps the clipboard's HTML rather than flattening to text, so the table structure, the bold names and the links all survive.
+* It reads the Shabbat times grid, both Croxdale/Yavneh service grids and the weekday table, then every labelled box (Special days, Flyers and events, Intro, Mazal Tov, Long life, Stone settings, Sponsorships, D'var Torah, Yahrzeits, Simcha). Empty boxes are skipped, and the summary lists what was built and what was left out before anything is inserted.
+* Weekday services are grouped by service name, so each one becomes a sub-heading with its days and times beneath it. Rows repeated in the doc are dropped once.
+* Yahrzeit day headings written as *Shabbat 7 November* come across as-is, since that is already the asterisk-for-bold the Yahrzeit block understands.
+* Flyers and events become one empty Image block per flyer with a checklist above them, since the artwork isn't in the doc.
+* Blocks can be appended to the current email or replace it (tick the box; replacing asks first).
+
+= 2.4.25 =
+* Fixed a save loop that could knock the site over. When a save failed, the editor fired the next one immediately with no delay and no limit, so a single expired nonce or slow response became an unthrottled stream of admin-ajax requests — which exhausted the host's PHP workers and produced the 504 Gateway Timeouts seen in the browser console. Failed saves now back off (2s, 4s, 8s, 16s) and stop after four attempts, telling you your work is still in the browser.
+* An expired nonce is now recognised and reported ("Your session expired — reload this page") instead of being retried forever. This is what happens to an editor tab left open overnight.
+* Save and cache requests now time out after 30 seconds. Previously a stalled gateway left the editor believing a save was still in flight, which silently blocked every later auto-save.
+* The compiled HTML — by far the largest thing the editor sends — is no longer re-uploaded on saves that didn't change the output.
+* A save rejected with an empty payload no longer throws inside the response handler, which used to wedge auto-saving for the rest of the session.
 
 = 2.4.24 =
 * Service-list sub-headings are now bold, wrapped in a `<strong>` tag (carrying the site colour when one is chosen, as service labels do). Previously they rendered at regular weight.

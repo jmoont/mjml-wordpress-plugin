@@ -34,6 +34,10 @@ $is_template = $template && MJML_Post_Type::STATUS_TEMPLATE === $template->post_
 					<span class="dashicons dashicons-ellipsis"></span>
 				</button>
 				<div id="mjml-more-menu" class="mjml-eb-more-menu" role="menu" hidden>
+					<button id="mjml-doc-import-btn" class="mjml-more-item" type="button" role="menuitem"
+					        title="<?php esc_attr_e( 'Paste a week from the newsletter doc and build the blocks', 'mjml-email-builder' ); ?>">
+						<?php esc_html_e( 'Import from doc', 'mjml-email-builder' ); ?>
+					</button>
 					<button id="mjml-copy-mjml-btn" class="mjml-more-item" type="button" role="menuitem">
 						<?php esc_html_e( 'Copy MJML', 'mjml-email-builder' ); ?>
 					</button>
@@ -58,6 +62,36 @@ $is_template = $template && MJML_Post_Type::STATUS_TEMPLATE === $template->post_
 	</div>
 
 	<div id="mjml-warnings" class="mjml-eb-warnings" hidden></div>
+
+	<?php /* Import a week from the newsletter Google Doc. The paste target is a
+	         contenteditable rather than a textarea so the clipboard's HTML — the
+	         table structure, the bold runs and the links — survives the paste. */ ?>
+	<div id="mjml-doc-import" class="mjml-doc-import" hidden>
+		<div class="mjml-doc-import-backdrop"></div>
+		<div class="mjml-doc-import-dialog" role="dialog" aria-modal="true" aria-labelledby="mjml-doc-import-title">
+			<h2 id="mjml-doc-import-title"><?php esc_html_e( 'Import from the newsletter doc', 'mjml-email-builder' ); ?></h2>
+			<p class="mjml-doc-import-help">
+				<?php esc_html_e( 'Open the week\'s tab in the doc, select everything from "This Shabbat" down to the last box, copy, and paste it below.', 'mjml-email-builder' ); ?>
+			</p>
+
+			<div id="mjml-doc-import-paste" class="mjml-doc-import-paste" contenteditable="true"
+			     data-placeholder="<?php esc_attr_e( 'Paste the week here…', 'mjml-email-builder' ); ?>"></div>
+
+			<div id="mjml-doc-import-report" class="mjml-doc-import-report" hidden></div>
+
+			<div class="mjml-doc-import-actions">
+				<label class="mjml-doc-import-replace">
+					<input type="checkbox" id="mjml-doc-import-replace">
+					<?php esc_html_e( 'Replace the blocks already in this email', 'mjml-email-builder' ); ?>
+				</label>
+				<span class="mjml-doc-import-spacer"></span>
+				<button id="mjml-doc-import-cancel" class="button" type="button"><?php esc_html_e( 'Cancel', 'mjml-email-builder' ); ?></button>
+				<button id="mjml-doc-import-insert" class="button button-primary" type="button" disabled>
+					<?php esc_html_e( 'Insert blocks', 'mjml-email-builder' ); ?>
+				</button>
+			</div>
+		</div>
+	</div>
 
 	<div class="mjml-eb-layout">
 
