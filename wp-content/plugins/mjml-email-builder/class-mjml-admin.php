@@ -145,6 +145,18 @@ class MJML_Admin {
 			true
 		);
 
+		if ( $edit_hook === $hook_suffix ) {
+			// Newsletter-doc importer. Depends on admin.js, which exposes the
+			// insertBlocks() hook it needs to reach the editor's block list.
+			wp_enqueue_script(
+				'mjml-eb-doc-import',
+				MJML_EB_PLUGIN_URL . 'assets/doc-import.js',
+				array( 'jquery', 'mjml-eb-admin' ),
+				MJML_EB_VERSION,
+				true
+			);
+		}
+
 		$template_id   = isset( $_GET['id'] ) ? absint( $_GET['id'] ) : 0;
 		$blocks_json   = '[]';
 		$theme_id      = MJML_Themes::default_id();
@@ -197,6 +209,10 @@ class MJML_Admin {
 				'error'      => __( 'Error: ', 'mjml-email-builder' ),
 				'confirmDel' => __( 'Delete this email?', 'mjml-email-builder' ),
 				'unsaved'    => __( 'Unsaved changes', 'mjml-email-builder' ),
+				/* translators: %d: retry attempt number. */
+				'retrying'       => __( 'Save failed — retrying (%d)…', 'mjml-email-builder' ),
+				'saveFailed'     => __( "Couldn't save — the server isn't responding. Your changes are still here; keep this tab open and try again in a moment.", 'mjml-email-builder' ),
+				'sessionExpired' => __( 'Your session expired. Copy any unsaved work, then reload this page to carry on editing.', 'mjml-email-builder' ),
 			),
 		);
 		wp_add_inline_script(

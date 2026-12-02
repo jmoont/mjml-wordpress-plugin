@@ -517,6 +517,17 @@ jQuery( function ( $ ) {
 	var isSaving      = false;
 	var isDirty       = false;
 	var pendingSave   = false;
+	var saveRetries   = 0;
+	var retryTimer    = null;
+	// Set once a save has failed in a way retrying won't fix (expired nonce) or
+	// has run out of retries. Stops the auto-save loop until the user edits again.
+	var saveHalted    = false;
+
+	// A stalled gateway must not wedge the editor: without a timeout the request
+	// hangs until the browser gives up and isSaving stays true the whole while.
+	var SAVE_TIMEOUT    = 30000; // ms
+	var MAX_SAVE_RETRY  = 4;
+	var SAVE_RETRY_BASE = 2000;  // ms, doubled per attempt → 2s, 4s, 8s, 16s
 
 	function markDirty() {
 		isDirty = true;
@@ -527,13 +538,56 @@ jQuery( function ( $ ) {
 			undoRevisions = null;
 			undoIndex     = -1;
 		}
+		// A fresh edit supersedes whatever the backoff was about to re-send; the
+		// auto-save below resets the retry budget when it runs.
+		clearTimeout( retryTimer );
+
 		clearTimeout( autoSaveTimer );
 		setStatus( mjmlEb.i18n.unsaved, 'unsaved' );
 		autoSaveTimer = setTimeout( doSave, 1500 );
 	}
 
-	function doSave( onDone ) {
+	// A failed save loses nothing — the blocks are still in the browser — so the
+	// right response is to back off and try again, not to re-fire immediately.
+	// Re-firing (what .always() used to do) turns one 403 or gateway timeout into
+	// an unthrottled request loop against admin-ajax: it exhausts the host's PHP
+	// workers, which produces more timeouts, which produces more retries.
+	function scheduleSaveRetry( xhr, onDone ) {
+		var status = xhr && xhr.status;
+
+		// 401/403 is an expired nonce — a tab left open past the nonce lifetime.
+		// No number of retries fixes that; the page has to be reloaded.
+		if ( 403 === status || 401 === status ) {
+			saveHalted = true;
+			setStatus( mjmlEb.i18n.sessionExpired, 'error' );
+			return;
+		}
+
+		if ( saveRetries >= MAX_SAVE_RETRY ) {
+			saveHalted = true;
+			setStatus( mjmlEb.i18n.saveFailed, 'error' );
+			return;
+		}
+
+		var delay = SAVE_RETRY_BASE * Math.pow( 2, saveRetries );
+		saveRetries++;
+		setStatus( mjmlEb.i18n.retrying.replace( '%d', saveRetries ), 'error' );
+		clearTimeout( retryTimer );
+		retryTimer = setTimeout( function() { doSave( onDone, true ); }, delay );
+	}
+
+	function doSave( onDone, isRetry ) {
 		syncAllEditors();
+
+		// Anything other than the backoff timer asking for a save — an auto-save
+		// after an edit, or the user clicking Render Preview — is a fresh attempt
+		// and gets a fresh retry budget, so a halted loop can always be restarted.
+		if ( ! isRetry ) {
+			clearTimeout( retryTimer );
+			saveRetries = 0;
+			saveHalted  = false;
+		}
+
 		if ( isSaving ) {
 			pendingSave = true;
 			return;
@@ -550,16 +604,22 @@ jQuery( function ( $ ) {
 		isDirty  = false; // capture current state — re-flagged below if save fails or new edits arrive
 		setStatus( mjmlEb.i18n.saving, 'saving' );
 
-		$.post( mjmlEb.ajaxUrl, {
-			action:   'mjml_save_template',
-			nonce:    mjmlEb.nonces.save,
-			title:    title,
-			blocks:   JSON.stringify( blocks ),
-			post_id:  $( '#mjml-post-id' ).val(),
-			theme_id: activeTheme.id,
+		$.ajax( {
+			url:     mjmlEb.ajaxUrl,
+			type:    'POST',
+			timeout: SAVE_TIMEOUT,
+			data:    {
+				action:   'mjml_save_template',
+				nonce:    mjmlEb.nonces.save,
+				title:    title,
+				blocks:   JSON.stringify( blocks ),
+				post_id:  $( '#mjml-post-id' ).val(),
+				theme_id: activeTheme.id,
+			},
 		} )
 		.done( function( resp ) {
-			if ( resp.success ) {
+			if ( resp && resp.success ) {
+				saveRetries = 0;
 				if ( ! isDirty ) setStatus( mjmlEb.i18n.saved, 'saved' );
 				$( '#mjml-post-id' ).val( resp.data.post_id );
 				if ( window.history && window.history.replaceState ) {
@@ -582,18 +642,26 @@ jQuery( function ( $ ) {
 				}
 				if ( typeof onDone === 'function' ) onDone();
 			} else {
+				// A handler-level rejection (bad block data, template gone) is not
+				// transient, so it doesn't go through the retry path. Read the
+				// message defensively: some handlers answer with a null payload,
+				// and a TypeError thrown here would skip .always() and leave
+				// isSaving stuck true, silently killing every later auto-save.
 				isDirty = true;
-				setStatus( mjmlEb.i18n.error + resp.data.message, 'error' );
+				var msg = ( resp && resp.data && resp.data.message ) ? resp.data.message : 'save failed.';
+				setStatus( mjmlEb.i18n.error + msg, 'error' );
 			}
 		} )
-		.fail( function() {
+		.fail( function( xhr ) {
 			isDirty = true;
-			setStatus( mjmlEb.i18n.error + 'Request failed.', 'error' );
+			scheduleSaveRetry( xhr, onDone );
 		} )
 		.always( function() {
 			isSaving = false;
-			// If new edits arrived during the request (or this one failed), save again
-			if ( pendingSave || isDirty ) {
+			// Only chain straight into another save when edits arrived while this
+			// one was in flight. Failures are handled by scheduleSaveRetry's
+			// backoff — re-firing them from here is what caused the request storm.
+			if ( pendingSave && ! saveHalted ) {
 				pendingSave = false;
 				doSave( onDone );
 			}
@@ -1905,6 +1973,8 @@ jQuery( function ( $ ) {
 	// cached HTML so Copy HTML works immediately on page load, before the user
 	// has clicked Compile.
 	var lastCompiledHtml = mjmlEb.compiledHtml || '';
+	// What the server is known to have stored, so an unchanged compile is a no-op.
+	var lastCachedHtml   = mjmlEb.compiledHtml || null;
 
 	// ── MJML document assembly ───────────────────────────────────────────────
 	// Prefix for the per-block marker classes the preview uses to find a block in
@@ -2036,13 +2106,26 @@ jQuery( function ( $ ) {
 
 		setCompileDisabled( false );
 
+		// The compiled document is the largest thing the editor sends — often a
+		// couple of hundred KB — and every auto-save used to push it again even
+		// when nothing about the output had changed. Only send it when it differs
+		// from what the server already holds.
 		var postId = $( '#mjml-post-id' ).val();
-		if ( postId && postId !== '0' ) {
-			$.post( mjmlEb.ajaxUrl, {
-				action:  'mjml_cache_html',
-				nonce:   mjmlEb.nonces.cache,
-				post_id: postId,
-				html:    cleanHtml,
+		if ( postId && postId !== '0' && cleanHtml !== lastCachedHtml ) {
+			lastCachedHtml = cleanHtml;
+			$.ajax( {
+				url:     mjmlEb.ajaxUrl,
+				type:    'POST',
+				timeout: SAVE_TIMEOUT,
+				data:    {
+					action:  'mjml_cache_html',
+					nonce:   mjmlEb.nonces.cache,
+					post_id: postId,
+					html:    cleanHtml,
+				},
+			} ).fail( function() {
+				// Forget what we claimed to have cached so the next compile retries.
+				lastCachedHtml = null;
 			} );
 		}
 	}
@@ -2833,6 +2916,30 @@ jQuery( function ( $ ) {
 	}
 
 	// If the HTML is a single top-level <p>...</p>, return its inner content;
+	// ── Hook for the doc importer ────────────────────────────────────────────
+	// assets/doc-import.js turns a pasted newsletter tab into block objects, but
+	// the blocks array, the id counter and renderAll() all live in this closure.
+	// Rather than hand it the array (and have two files able to mutate it out of
+	// step), expose the one operation it needs.
+	window.mjmlEbEditor = {
+		// `incoming` is a list of plain block objects with no ids — they get ids
+		// from this editor's counter so they can't collide with what's already here.
+		insertBlocks: function( incoming, replace ) {
+			if ( ! incoming || ! incoming.length ) return 0;
+			// Mutate in place: other closures hold a reference to this same array.
+			if ( replace ) blocks.length = 0;
+			incoming.forEach( function( b ) {
+				b.id = makeId();
+				blocks.push( b );
+			} );
+			migrateBlocks( blocks );
+			renderAll();
+			markDirty();
+			return incoming.length;
+		},
+		blockCount: function() { return blocks.length; },
+	};
+
 	// otherwise leave it alone (so multi-paragraph footnotes still render).
 	function stripSingleOuterP( html ) {
 		if ( ! html ) return html;
