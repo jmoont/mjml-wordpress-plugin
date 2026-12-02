@@ -4,7 +4,7 @@ Tags: mjml, email, templates, newsletter
 Requires at least: 5.8
 Tested up to: 6.5
 Requires PHP: 7.4
-Stable tag: 2.4.24
+Stable tag: 2.4.26
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -73,6 +73,13 @@ Use **Settings → Export** to download a JSON bundle containing your themes plu
 Yes. The preview iframe runs with `sandbox="allow-same-origin"` only — scripts inside the email cannot execute. Email clients don't run scripts either, so this matches real-world behaviour.
 
 == Changelog ==
+
+= 2.4.26 =
+* The single-column Service List block's items now drag to reorder and duplicate, matching Two-Col Services and the Shabbat Times block — previously they could only be hidden or deleted. Sub-heading rows drag and duplicate too.
+
+= 2.4.25 =
+* Shabbat Times: each time row now drags to reorder, duplicates and hides exactly as a service item does. The drag handle reorders the list, the copy button inserts a duplicate directly beneath, and the eye button greys the row out and leaves it out of the compiled email without deleting it.
+* Shabbat Times: time rows gained a second free-text field that renders **after** the time, in italics like the existing detail field (e.g. "Shabbat Begins 8.09pm *in the Beis Midrash*"). It only appears in the output when filled, and "Clear content" blanks it alongside the time.
 
 = 2.4.24 =
 * Service-list sub-headings are now bold, wrapped in a `<strong>` tag (carrying the site colour when one is chosen, as service labels do). Previously they rendered at regular weight.
