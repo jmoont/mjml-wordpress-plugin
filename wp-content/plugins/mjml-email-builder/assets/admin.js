@@ -1247,15 +1247,18 @@ jQuery( function ( $ ) {
 	// One row of the Shabbat times list. Carries the same drag / hide /
 	// duplicate / delete controls as a service-items row (buildServiceRow), so
 	// times reorder, copy and get excluded from the compile the same way.
+	// Tooltip for the fields escInline() lets inline tags through on.
+	var INLINE_FIELD_HINT = 'Italic text. <br> makes a line break; <strong> and <em> also work.';
+
 	function buildShabbatTimeRow( t, i ) {
 		var $row = $( '<div class="mjml-repeat-row"></div>' )
 			.attr( 'data-index', i )
 			.toggleClass( 'is-hidden', !! t.hidden );
 		$row.append( '<span class="mjml-svc-drag dashicons dashicons-move" title="Drag to reorder"></span>' );
 		$row.append( $( '<input type="text" class="mjml-svc-label" placeholder="Label">' ).val( t.label || '' ) );
-		$row.append( $( '<input type="text" class="mjml-svc-detail" placeholder="Detail (italic)">' ).val( t.detail || '' ) );
+		$row.append( $( '<input type="text" class="mjml-svc-detail" placeholder="Detail (italic)">' ).attr( 'title', INLINE_FIELD_HINT ).val( t.detail || '' ) );
 		$row.append( $( '<input type="text" class="mjml-svc-time" placeholder="Time">' ).val( t.time || '' ) );
-		$row.append( $( '<input type="text" class="mjml-svc-notes" placeholder="Notes (italic)">' ).val( t.notes || '' ) );
+		$row.append( $( '<input type="text" class="mjml-svc-notes" placeholder="Notes (italic)">' ).attr( 'title', INLINE_FIELD_HINT ).val( t.notes || '' ) );
 		$row.append( $( '<label class="mjml-svc-bold-label"><input type="checkbox" class="mjml-svc-bold"> Bold</label>' ).find( 'input' ).prop( 'checked', !! t.bold ).end() );
 		$row.append( svcHideButton( t ) );
 		$row.append( $( '<button type="button" class="button-link mjml-svc-dup" title="Duplicate"><span class="dashicons dashicons-admin-page"></span></button>' ) );
@@ -2705,11 +2708,11 @@ jQuery( function ( $ ) {
 			return t && ! t.hidden;
 		} ).map( function(t) {
 			var label = t.bold ? '<strong>' + esc( t.label ) + '</strong>' : esc( t.label );
-			var detail = t.detail ? ' <em>' + esc( t.detail ) + '</em>' : '';
+			var detail = t.detail ? ' <em>' + escInline( t.detail ) + '</em>' : '';
 			var time   = t.time   ? ' ' + esc( t.time ) : '';
 			// Second free-text field, same italic treatment as the detail but on
 			// the far side of the time (e.g. "8.09pm <em>in the Beis Midrash</em>").
-			var notes  = t.notes  ? ' <em>' + esc( t.notes ) + '</em>' : '';
+			var notes  = t.notes  ? ' <em>' + escInline( t.notes ) + '</em>' : '';
 			return '<li>' + label + detail + time + notes + '</li>';
 		} ).join( '' );
 		return '<mj-section><mj-column>' +
@@ -2975,6 +2978,23 @@ jQuery( function ( $ ) {
 		return String( str || '' )
 			.replace( /&/g, '&amp;' ).replace( /"/g, '&quot;' )
 			.replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
+	}
+
+	// Tags the free-text note fields are allowed to carry through as real markup.
+	var INLINE_PASS_TAGS = [ 'strong', 'b', 'em', 'i' ];
+
+	// Like esc(), but a short list of inline tags survives. Everything is escaped
+	// first and only these are put back, so "<br>" gives a line break while a
+	// stray "&" or "<" still comes out as an entity instead of raw markup.
+	// Line breaks are normalised to <br /> however they were typed.
+	function escInline( str ) {
+		var out = esc( str ).replace( /&lt;br\s*\/?\s*&gt;/gi, '<br />' );
+		INLINE_PASS_TAGS.forEach( function( tag ) {
+			out = out.replace( new RegExp( '&lt;(/?)' + tag + '&gt;', 'gi' ), function( m, slash ) {
+				return '<' + slash + tag + '>';
+			} );
+		} );
+		return out;
 	}
 
 	// If the HTML is a single top-level <p>...</p>, return its inner content;

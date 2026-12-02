@@ -4,7 +4,7 @@ Tags: mjml, email, templates, newsletter
 Requires at least: 5.8
 Tested up to: 6.5
 Requires PHP: 7.4
-Stable tag: 2.4.27
+Stable tag: 2.4.28
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -73,6 +73,9 @@ Use **Settings → Export** to download a JSON bundle containing your themes plu
 Yes. The preview iframe runs with `sandbox="allow-same-origin"` only — scripts inside the email cannot execute. Email clients don't run scripts either, so this matches real-world behaviour.
 
 == Changelog ==
+
+= 2.4.28 =
+* Shabbat Times: the detail and notes fields on a time row now accept a little inline HTML, so `<br>` gives a line break inside the italics and `<strong>` / `<em>` work too. Everything else is still escaped, so a stray `&` or `<` comes out as text rather than breaking the email.
 
 = 2.4.27 =
 * Shabbat Times: each time row now drags to reorder, duplicates and hides exactly as a service item does. The drag handle reorders the list, the copy button inserts a duplicate directly beneath, and the eye button greys the row out and leaves it out of the compiled email without deleting it.
