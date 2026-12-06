@@ -781,4 +781,38 @@ body.mjml-eb-resizing #mjml-preview-frame { pointer-events: none; }
 	margin-top: 16px;
 }
 .mjml-doc-import-spacer { flex: 1; }
-.mjml-doc-import-replace { color: #50575e; }
+
+/* Import mode. Stacked rather than inline so the destructive option can't be
+   mistaken for the default at a glance. */
+.mjml-doc-import-modes {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-top: 14px;
+	padding-top: 12px;
+	border-top: 1px solid #dcdcde;
+	color: #50575e;
+}
+.mjml-doc-import-modes label { display: block; }
+.mjml-doc-import-mode-note { color: #787c82; }
+.mjml-doc-import-leftovers { margin-left: 22px; }
+.mjml-doc-import-leftovers[hidden] { display: none; }
+
+/* Which doc section updates a block, shown on the collapsed header so the
+   wiring can be read down the block list without opening anything. */
+.mjml-import-role-badge {
+	flex: none;
+	font-size: 11px;
+	line-height: 1.6;
+	padding: 0 6px;
+	border-radius: 3px;
+	background: #e5f0ff;
+	color: #0047b2;
+	white-space: nowrap;
+}
+.mjml-import-role-badge[hidden] { display: none; }
+.mjml-import-role-row {
+	margin-top: 12px;
+	padding-top: 10px;
+	border-top: 1px dashed #dcdcde;
+}
