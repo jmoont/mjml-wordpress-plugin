@@ -851,6 +851,72 @@ jQuery( function ( $ ) {
 		return str.toLowerCase().replace( /[^a-z0-9]+/g, '-' ).replace( /^-+|-+$/g, '' );
 	}
 
+	// ── Import roles ─────────────────────────────────────────────────────────
+	// Which section of the weekly newsletter doc a block receives when "Import
+	// from doc" runs in merge mode. The importer can guess a role from a block's
+	// type and title, but guessing breaks on exactly the blocks that matter: a
+	// template's section headers are blanked, two Service List blocks differ only
+	// by a title nobody keeps stable, and the D'var Torah text block carries
+	// nothing to recognise it by. Setting the role once on the template makes the
+	// match explicit and survives every re-import.
+	//
+	// `types` is the set of block types each role can be assigned to — a role on
+	// the wrong type would be silently skipped at merge time, so the dropdown
+	// only offers roles the block can actually fulfil.
+	var IMPORT_ROLES = {
+		welcome:          { label: 'Intro / welcome',      types: [ 'text', 'update' ] },
+		special_days:     { label: 'Special Days',         types: [ 'notice_list', 'text' ] },
+		mazal_tov:        { label: 'Mazal Tov',            types: [ 'notice_list', 'text' ] },
+		long_life:        { label: 'Long life',            types: [ 'notice_list', 'text' ] },
+		stone_settings:   { label: 'Stone settings',       types: [ 'notice_list', 'text' ] },
+		sponsorships:     { label: 'Sponsorships',         types: [ 'notice_list', 'text' ] },
+		simcha:           { label: 'Simcha',               types: [ 'text', 'update', 'notice_list' ] },
+		dvar_torah:       { label: "D'var Torah",          types: [ 'text', 'update' ] },
+		shabbat_times:    { label: 'Shabbat times',        types: [ 'shabbat_times' ] },
+		friday_night:     { label: 'Friday night services', types: [ 'service_list', 'service_list_two' ] },
+		shabbat_services: { label: 'Shabbat services',     types: [ 'service_list', 'service_list_two' ] },
+		weekday_services: { label: 'Weekday services',     types: [ 'service_list', 'service_list_two' ] },
+		yahrzeits:        { label: 'Yahrzeits',            types: [ 'yahrzeit_list' ] },
+	};
+
+	function rolesForType( type ) {
+		return Object.keys( IMPORT_ROLES ).filter( function( key ) {
+			return IMPORT_ROLES[ key ].types.indexOf( type ) !== -1;
+		} );
+	}
+
+	function importRoleSelect( block ) {
+		var keys = rolesForType( block.type );
+		var $sel = $( '<select class="mjml-import-role"></select>' )
+			.append( '<option value="">— none (leave alone on import) —</option>' );
+		keys.forEach( function( key ) {
+			$sel.append( $( '<option></option>' ).val( key ).text( IMPORT_ROLES[ key ].label ) );
+		} );
+		// A role saved against a type that no longer accepts it would vanish from
+		// the dropdown and look unset while still sitting in the data. Show it.
+		if ( block.import_role && keys.indexOf( block.import_role ) === -1 ) {
+			$sel.append( $( '<option></option>' ).val( block.import_role )
+				.text( ( IMPORT_ROLES[ block.import_role ] || { label: block.import_role } ).label + ' (not valid for this block)' ) );
+		}
+		return $sel.val( block.import_role || '' );
+	}
+
+	// A role is invisible once the block is collapsed, which is how the list is
+	// read — so the header carries a badge for it.
+	function applyImportRoleBadge( $badge, block ) {
+		if ( ! block || ! block.import_role ) { $badge.text( '' ).prop( 'hidden', true ); return; }
+		var def  = IMPORT_ROLES[ block.import_role ];
+		var name = def ? def.label : block.import_role;
+		$badge.text( '↓ ' + name )
+			.attr( 'title', 'Updated from the weekly doc on import: ' + name )
+			.prop( 'hidden', false );
+	}
+
+	// Same, addressed by the block's row — for use after the row is in the DOM.
+	function updateImportRoleBadge( $row, block ) {
+		applyImportRoleBadge( $row.find( '> .mjml-block-header .mjml-import-role-badge' ), block );
+	}
+
 	// ── Block rendering ──────────────────────────────────────────────────────
 	function renderBlock( block ) {
 		var label   = LABELS[ block.type ] || block.type;
@@ -875,6 +941,7 @@ jQuery( function ( $ ) {
 			'<div class="mjml-block-header">' +
 				'<span class="mjml-drag-handle dashicons dashicons-move" title="Drag to reorder"></span>' +
 				'<span class="mjml-block-badge mjml-type-' + block.type + '">' + label + '</span>' +
+				'<span class="mjml-import-role-badge" hidden></span>' +
 				'<span class="mjml-block-summary"></span>' +
 				'<button class="mjml-block-toggle button-link" aria-label="Toggle"><span class="dashicons dashicons-arrow-down-alt2"></span></button>' +
 				clearBtn +
@@ -884,6 +951,7 @@ jQuery( function ( $ ) {
 			'</div>'
 		);
 		$header.find( '.mjml-block-summary' ).text( summary );
+		applyImportRoleBadge( $header.find( '.mjml-import-role-badge' ), block );
 
 		if ( block.type === 'image' ) {
 			$header.find( '.mjml-block-summary' ).after(
@@ -898,6 +966,16 @@ jQuery( function ( $ ) {
 
 		var $fields = $( '<div class="mjml-block-fields"></div>' ).hide();
 		$fields.append( buildFields( block ) );
+		// Roleable blocks get the import target at the foot of their fields: it is
+		// set once when a template is built, not edited week to week, so it sits
+		// below the content rather than above it.
+		if ( rolesForType( block.type ).length ) {
+			$fields.append(
+				$( '<div class="mjml-import-role-row"></div>' )
+					.append( field( 'Import from doc', importRoleSelect( block ) ) )
+					.append( '<p class="mjml-field-note">Which part of the weekly doc updates this block when you import in merge mode.</p>' )
+			);
+		}
 		$row.append( $fields );
 
 		return $row;
@@ -1718,6 +1796,34 @@ jQuery( function ( $ ) {
 					updateNavbarPreview( $( this ).closest( '.mjml-block-fields' ) );
 				} );
 			}
+			markDirty();
+		} )
+
+		.on( 'change', '.mjml-import-role', function() {
+			var $row  = $( this ).closest( '.mjml-block-row' );
+			var block = blocks.find( function(b) { return b.id === $row.data( 'id' ); } );
+			if ( ! block ) return;
+			var role = $( this ).val();
+			if ( role ) {
+				block.import_role = role;
+			} else {
+				delete block.import_role; // absent, not empty — keeps saved JSON clean
+			}
+
+			// Two blocks sharing a role would make the merge target ambiguous, so
+			// a role is exclusive: claiming it releases it from every other block,
+			// and their dropdowns and badges have to follow.
+			if ( role ) {
+				blocks.forEach( function( other ) {
+					if ( other === block || other.import_role !== role ) return;
+					delete other.import_role;
+					var $otherRow = $( '#mjml-blocks-list .mjml-block-row[data-id="' + other.id + '"]' );
+					$otherRow.find( '.mjml-import-role' ).val( '' );
+					updateImportRoleBadge( $otherRow, other );
+				} );
+			}
+
+			updateImportRoleBadge( $row, block );
 			markDirty();
 		} )
 
@@ -3020,6 +3126,33 @@ jQuery( function ( $ ) {
 			return incoming.length;
 		},
 		blockCount: function() { return blocks.length; },
+
+		// The live array, for the doc importer's merge mode: it matches the week's
+		// parsed sections onto the blocks already here and edits them in place,
+		// which neither append nor replace can do. Mutate it, then commit().
+		getBlocks: function() { return blocks; },
+
+		// Re-read the blocks after an outside mutation. Editors come down first
+		// and deliberately without syncing: renderAll() syncs on entry, and an
+		// open editor still holds the pre-merge content, so letting it sync would
+		// write that content straight back over what the merge just set.
+		commit: function() {
+			blocks.forEach( function( b ) {
+				if ( b.type === 'text' )              removeTextEditor( b.id );
+				if ( blockHasInlineEditors( b ) )     removeInlineWysiwygsForBlock( b.id );
+			} );
+			// A merge may have appended blocks the doc had no home for, and those
+			// arrive without ids — the whole editor addresses blocks by id, so give
+			// them one from this editor's counter before anything renders.
+			blocks.forEach( function( b ) { if ( ! b.id ) b.id = makeId(); } );
+			migrateBlocks( blocks );
+			renderAll();
+			markDirty();
+		},
+
+		// The role table, so the importer and this editor can't drift apart on
+		// which roles exist or which block types may hold them.
+		importRoles: function() { return IMPORT_ROLES; },
 	};
 
 	// otherwise leave it alone (so multi-paragraph footnotes still render).

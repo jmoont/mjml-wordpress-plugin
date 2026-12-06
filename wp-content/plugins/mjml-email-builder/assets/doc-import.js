@@ -321,17 +321,19 @@ jQuery( function ( $ ) {
 			var rightName = rightHead.split( /\s[-–]\s/ )[0].trim();
 			var session   = ( leftHead.split( /\s[-–]\s/ )[1] || rightHead.split( /\s[-–]\s/ )[1] || '' ).trim();
 
-			out.push( {
-				type: 'service_list_two',
-				title: session ? session.replace( /^./, function ( c ) { return c.toUpperCase(); } ) : '',
-				intro: '',
-				left:  columnFrom( leftName,  bodies[0] ),
-				right: columnFrom( rightName, bodies[1] ),
-			} );
+			// A session, not a finished block. Merge mode has to match these columns
+			// and their lines against whatever shape the email already uses — the
+			// live email keeps Friday night as a single Service List and Shabbat as
+			// a two-column one — so the parse stops at this shared intermediate and
+			// blockFromSession() builds a block from it only for append and replace.
+			var sess = {
+				session: session ? session.replace( /^./, function ( c ) { return c.toUpperCase(); } ) : '',
+				columns: [ columnFrom( leftName, bodies[0] ), columnFrom( rightName, bodies[1] ) ],
+			};
+			out.push( sess );
 
-			report.push( 'Two-Col Services — ' + ( session || leftHead ) + ' (' +
-				out[ out.length - 1 ].left.items.length + ' / ' +
-				out[ out.length - 1 ].right.items.length + ' items)' );
+			report.push( 'Services — ' + ( sess.session || leftHead ) + ' (' +
+				sess.columns[0].items.length + ' / ' + sess.columns[1].items.length + ' items)' );
 		}
 
 		return out;
@@ -339,13 +341,28 @@ jQuery( function ( $ ) {
 
 	function columnFrom( name, cell ) {
 		var color = /croxdale/i.test( name ) ? 'croxdale' : ( /yavneh/i.test( name ) ? 'yavneh' : '' );
+		var items = textLines( cell ).map( function ( line ) {
+			var t = splitTime( line );
+			return { label: t.label, color: '', time: t.time, notes: '' };
+		} );
+
+		// A column holding nothing but a time ("4.10pm") is itself the service:
+		// Friday night is one time per shul, so the name sits in the heading and
+		// the cell carries only the time. Without this the item would keep a blank
+		// label and match nothing on the way in.
+		if ( 1 === items.length && ! items[0].label ) items[0].label = name;
+
+		return { title: name, title_color: color, items: items };
+	}
+
+	// The two-column block that append and replace insert for a session.
+	function blockFromSession( sess ) {
 		return {
-			title: name,
-			title_color: color,
-			items: textLines( cell ).map( function ( line ) {
-				var t = splitTime( line );
-				return { label: t.label, color: '', time: t.time, notes: '' };
-			} ),
+			type:  'service_list_two',
+			title: sess.session,
+			intro: '',
+			left:  sess.columns[0],
+			right: sess.columns[1],
 		};
 	}
 
@@ -381,11 +398,20 @@ jQuery( function ( $ ) {
 			byService[ service ].forEach( function ( it ) { items.push( it ); } );
 		} );
 
-		report.push( 'Service List — Weekday Services (' + order.length + ' services, ' +
-			( items.length - order.length ) + ' times)' +
+		report.push( 'Weekday services — ' + order.length + ' services, ' +
+			( items.length - order.length ) + ' times' +
 			( dupes ? ' · ' + dupes + ' duplicate row' + ( 1 === dupes ? '' : 's' ) + ' dropped' : '' ) );
 
-		return { type: 'service_list', title: 'Weekday Services', intro: '', footnote: '', items: items };
+		// One block for append/replace, plus the same data as a column per service
+		// for merge: the live email models weekday services as two columns headed
+		// by service name with the days as items, where this block uses one column
+		// with a sub-heading per service. Same rows, different shape.
+		return {
+			block: { type: 'service_list', title: 'Weekday Services', intro: '', footnote: '', items: items },
+			columns: order.map( function ( service ) {
+				return { title: service, title_color: '', items: byService[ service ] };
+			} ),
+		};
 	}
 
 	// ── Assembly ─────────────────────────────────────────────────────────────
@@ -401,11 +427,49 @@ jQuery( function ( $ ) {
 		};
 	}
 
+	function plainText( html ) {
+		return $( '<div>' ).html( String( html || '' ) ).text().trim();
+	}
+
+	// The byline sections — Intro and D'var Torah — name their writer on the first
+	// line. The rota usually fills in only that name by Monday and the piece lands
+	// later, so lead with the name in bold and leave an empty paragraph to write
+	// the body into.
+	function bylineHtml( lines ) {
+		if ( ! lines || ! lines.length ) return '<p></p>';
+		return '<p>' + emphasise( lines[0] ) + '</p>' +
+			lines.slice( 1 ).map( function ( l ) { return '<p>' + l + '</p>'; } ).join( '' ) +
+			( lines.length > 1 ? '' : '<p></p>' );
+	}
+
+	// Bold a line, unless it is already bold end to end. The doc usually marks
+	// the writer's name bold itself and sanitize() keeps that, so wrapping
+	// unconditionally produced <strong><strong>Name</strong></strong>.
+	function emphasise( line ) {
+		var probe = $( '<div>' ).html( String( line || '' ) );
+		var kids  = probe.children();
+		if ( 1 === kids.length && 'STRONG' === kids[0].tagName &&
+			probe.text().trim() === $( kids[0] ).text().trim() ) {
+			return line;
+		}
+		return '<strong>' + line + '</strong>';
+	}
+
+	function parasHtml( lines ) {
+		if ( ! lines || ! lines.length ) return '<p></p>';
+		return lines.map( function ( l ) { return '<p>' + l + '</p>'; } ).join( '' );
+	}
+
+	function listHtml( lines ) {
+		if ( ! lines || ! lines.length ) return '<ul><li></li></ul>';
+		return '<ul>' + lines.map( function ( l ) { return '<li>' + l + '</li>'; } ).join( '' ) + '</ul>';
+	}
+
 	function noticeBlock( title, lines ) {
 		return {
 			type: 'notice_list',
 			title: title,
-			content: '<ul>' + lines.map( function ( l ) { return '<li>' + l + '</li>'; } ).join( '' ) + '</ul>',
+			content: listHtml( lines ),
 		};
 	}
 
@@ -418,7 +482,7 @@ jQuery( function ( $ ) {
 		var tables = root.querySelectorAll( 'table' );
 
 		if ( ! tables.length ) {
-			return { blocks: [], report: [], skipped: [],
+			return { blocks: [], sections: {}, flyers: [], noRole: [], report: [], skipped: [],
 				error: 'No tables found in the paste. Select the whole tab in the doc — from "This Shabbat" down to the last box — and paste again.' };
 		}
 
@@ -469,82 +533,584 @@ jQuery( function ( $ ) {
 			found[ firstCol ] = { def: def, body: body };
 		}
 
-		// ── Build the email in a fixed order, whatever order the doc was in ──
-		var blocks = [];
-
-		blocks.push( { type: 'navbar', label: 'Also in this email:', padding_top: '10px', padding_bottom: '10px' } );
+		// ── What the week says, keyed by import role ─────────────────────────
+		// Built once and used twice: merge mode hands these to the blocks the email
+		// already has, and append/replace turn them into new blocks below. One
+		// source for both means the two modes can never disagree about the week.
+		var sections = {};
+		var noRole   = []; // parsed content that has no role to carry it
 
 		if ( found['intro'] ) {
-			var introLines = htmlLines( found['intro'].body );
-			// The rota usually fills in only the writer's name by Monday; the piece
-			// itself lands later. Lead with the name and leave the body to write into.
-			blocks.push( { type: 'text', css_class: 'welcome',
-				content: '<p><strong>' + introLines[0] + '</strong></p>' +
-					introLines.slice( 1 ).map( function ( l ) { return '<p>' + l + '</p>'; } ).join( '' ) +
-					( introLines.length > 1 ? '' : '<p></p>' ) } );
-			report.push( 'Welcome text — intro by ' + $( '<div>' ).html( introLines[0] ).text() );
+			sections.welcome = { kind: 'byline', lines: htmlLines( found['intro'].body ) };
+			report.push( 'Intro — by ' + plainText( sections.welcome.lines[0] ) );
 		}
 
-		if ( found.shabbat || services.length || found.weekday || found['special days'] ) {
-			blocks.push( sectionHeader( 'This Shabbat' ) );
-		}
-		if ( found.shabbat ) blocks.push( found.shabbat );
-		services.forEach( function ( s ) { blocks.push( s ); } );
-		if ( found.weekday ) blocks.push( found.weekday );
-		if ( found['special days'] ) {
-			blocks.push( noticeBlock( 'Special Days', htmlLines( found['special days'].body ) ) );
-			report.push( 'Notice List — Special Days' );
+		if ( found.shabbat ) {
+			sections.shabbat_times = { kind: 'times', times: found.shabbat };
 		}
 
-		var community = [ 'mazal tov', 'long life', 'stone settings', 'sponsorships' ];
-		var hasCommunity = community.some( function ( k ) { return !! found[ k ]; } );
-		if ( hasCommunity ) blocks.push( sectionHeader( 'Community' ) );
-		community.forEach( function ( key ) {
-			if ( ! found[ key ] ) return;
-			var lines = htmlLines( found[ key ].body );
-			blocks.push( noticeBlock( found[ key ].def.title, lines ) );
-			report.push( 'Notice List — ' + found[ key ].def.title + ' (' + lines.length + ')' );
+		// "Friday night" and "Shabbat" are the two sessions the doc always carries;
+		// anything else in that grid has no block waiting for it.
+		var SESSION_ROLES = [
+			{ re: /friday/i,            role: 'friday_night' },
+			{ re: /shabbat|saturday/i,  role: 'shabbat_services' },
+		];
+		services.forEach( function ( sess ) {
+			var hit = SESSION_ROLES.filter( function ( s ) { return s.re.test( sess.session ); } )[0];
+			if ( hit && ! sections[ hit.role ] ) {
+				sections[ hit.role ] = { kind: 'services', session: sess.session, columns: sess.columns };
+			} else {
+				noRole.push( 'Services “' + ( sess.session || 'unnamed' ) + '”' );
+			}
 		} );
 
-		if ( found['simcha'] ) {
-			blocks.push( sectionHeader( 'Simcha' ) );
-			blocks.push( { type: 'text', css_class: '',
-				content: htmlLines( found['simcha'].body ).map( function ( l ) { return '<p>' + l + '</p>'; } ).join( '' ) } );
-			report.push( 'Text — Simcha' );
+		if ( found.weekday ) {
+			sections.weekday_services = { kind: 'services', session: 'Weekday', columns: found.weekday.columns };
 		}
 
-		if ( found['flyers and events'] ) {
-			var flyers = textLines( found['flyers and events'].body );
-			// Nothing in the doc carries the artwork, so leave a slot per flyer and
-			// keep the names above them as the checklist of what goes where.
-			blocks.push( { type: 'text', css_class: '',
-				content: '<p><strong>Flyers to add:</strong></p><ul>' +
-					flyers.map( function ( f ) { return '<li>' + esc( f ) + '</li>'; } ).join( '' ) + '</ul>' } );
-			flyers.forEach( function () { blocks.push( { type: 'image', src: '', href: '', width: '' } ); } );
-			report.push( 'Flyers — ' + flyers.length + ' empty Image block' + ( 1 === flyers.length ? '' : 's' ) + ' with a checklist above' );
-		}
-
-		if ( found['dvar torah'] ) {
-			var dvarLines = htmlLines( found['dvar torah'].body );
-			blocks.push( sectionHeader( "D'var Torah" ) );
-			blocks.push( { type: 'text', css_class: '',
-				content: '<p><strong>' + dvarLines[0] + '</strong></p>' +
-					dvarLines.slice( 1 ).map( function ( l ) { return '<p>' + l + '</p>'; } ).join( '' ) +
-					( dvarLines.length > 1 ? '' : '<p></p>' ) } );
-			report.push( "Text — D'var Torah by " + $( '<div>' ).html( dvarLines[0] ).text() );
-		}
+		// The single-cell boxes. Notices become a <ul>; the byline sections lead
+		// with the writer's name in bold; Simcha is plain paragraphs.
+		var BOX_ROLES = [
+			{ key: 'special days',   role: 'special_days',   kind: 'list',   name: 'Special Days'   },
+			{ key: 'mazal tov',      role: 'mazal_tov',      kind: 'list',   name: 'Mazal Tov'      },
+			{ key: 'long life',      role: 'long_life',      kind: 'list',   name: 'Long life'      },
+			{ key: 'stone settings', role: 'stone_settings', kind: 'list',   name: 'Stone settings' },
+			{ key: 'sponsorships',   role: 'sponsorships',   kind: 'list',   name: 'Sponsorships'   },
+			{ key: 'simcha',         role: 'simcha',         kind: 'paras',  name: 'Simcha'         },
+			{ key: 'dvar torah',     role: 'dvar_torah',     kind: 'byline', name: "D'var Torah"    },
+		];
+		BOX_ROLES.forEach( function ( def ) {
+			if ( ! found[ def.key ] ) return;
+			var lines = htmlLines( found[ def.key ].body );
+			if ( ! lines.length ) return;
+			sections[ def.role ] = { kind: def.kind, lines: lines };
+			report.push( def.name + ' — ' + lines.length + ' line' + ( 1 === lines.length ? '' : 's' ) );
+		} );
 
 		if ( found['yahrzeits'] ) {
 			// The doc already writes the day headings as *Shabbat 7 November*, which
 			// is the asterisk-for-bold the Yahrzeit block itself understands — so the
 			// lines go across untouched.
 			var yLines = textLines( found['yahrzeits'].body );
-			blocks.push( sectionHeader( 'Yahrzeits' ) );
-			blocks.push( { type: 'yahrzeit_list', items_text: yLines.join( '\n' ) } );
-			report.push( 'Yahrzeit List — ' + yLines.filter( function ( l ) { return ! /^\*.*\*$/.test( l ); } ).length + ' names' );
+			sections.yahrzeits = { kind: 'yahrzeits', text: yLines.join( '\n' ) };
+			report.push( 'Yahrzeits — ' +
+				yLines.filter( function ( l ) { return ! /^\*.*\*$/.test( l ); } ).length + ' names' );
 		}
 
-		return { blocks: blocks, report: report, skipped: skipped, error: '' };
+		// Flyers carry no artwork in the doc, so there is nothing to merge: the
+		// names are a checklist of what still has to be uploaded by hand.
+		var flyers = found['flyers and events'] ? textLines( found['flyers and events'].body ) : [];
+		if ( flyers.length ) report.push( 'Flyers — ' + flyers.length + ' to add by hand' );
+
+		// ── Build the email in a fixed order, whatever order the doc was in ──
+		var blocks = [];
+
+		blocks.push( { type: 'navbar', label: 'Also in this email:', padding_top: '10px', padding_bottom: '10px' } );
+
+		if ( sections.welcome ) {
+			blocks.push( { type: 'text', css_class: 'welcome', content: bylineHtml( sections.welcome.lines ) } );
+		}
+
+		if ( found.shabbat || services.length || found.weekday || found['special days'] ) {
+			blocks.push( sectionHeader( 'This Shabbat' ) );
+		}
+		if ( found.shabbat ) blocks.push( found.shabbat );
+		services.forEach( function ( sess ) { blocks.push( blockFromSession( sess ) ); } );
+		if ( found.weekday ) blocks.push( found.weekday.block );
+		if ( sections.special_days ) {
+			blocks.push( noticeBlock( 'Special Days', sections.special_days.lines ) );
+		}
+
+		var community = [
+			{ role: 'mazal_tov',      title: 'Mazal Tov to'   },
+			{ role: 'long_life',      title: 'Long Life to'   },
+			{ role: 'stone_settings', title: 'Stone Settings' },
+			{ role: 'sponsorships',   title: 'Sponsorships'   },
+		];
+		if ( community.some( function ( c ) { return !! sections[ c.role ]; } ) ) {
+			blocks.push( sectionHeader( 'Community' ) );
+		}
+		community.forEach( function ( c ) {
+			if ( sections[ c.role ] ) blocks.push( noticeBlock( c.title, sections[ c.role ].lines ) );
+		} );
+
+		if ( sections.simcha ) {
+			blocks.push( sectionHeader( 'Simcha' ) );
+			blocks.push( { type: 'text', css_class: '', content: parasHtml( sections.simcha.lines ) } );
+		}
+
+		if ( flyers.length ) {
+			// Leave a slot per flyer and keep the names above them as the checklist
+			// of what goes where.
+			blocks.push( { type: 'text', css_class: '',
+				content: '<p><strong>Flyers to add:</strong></p><ul>' +
+					flyers.map( function ( f ) { return '<li>' + esc( f ) + '</li>'; } ).join( '' ) + '</ul>' } );
+			flyers.forEach( function () { blocks.push( { type: 'image', src: '', href: '', width: '' } ); } );
+		}
+
+		if ( sections.dvar_torah ) {
+			blocks.push( sectionHeader( "D'var Torah" ) );
+			blocks.push( { type: 'text', css_class: '', content: bylineHtml( sections.dvar_torah.lines ) } );
+		}
+
+		if ( sections.yahrzeits ) {
+			blocks.push( sectionHeader( 'Yahrzeits' ) );
+			blocks.push( { type: 'yahrzeit_list', items_text: sections.yahrzeits.text } );
+		}
+
+		return { blocks: blocks, sections: sections, flyers: flyers,
+			noRole: noRole, report: report, skipped: skipped, error: '' };
+	}
+
+	// ── Merge ────────────────────────────────────────────────────────────────
+	//
+	// Merge mode updates the blocks the email already has rather than building new
+	// ones. That is the whole point for the weekly "Shabbat at BES" email: its two
+	// service blocks hold a curated library of every service the shuls ever run —
+	// most of them hidden on any given week, each with its own colour and standing
+	// notes — and its standing sections (BES Care, CRP, Safeguarding, the Daf
+	// Hashavua links) appear nowhere in the doc. Appending would bury them and
+	// replacing would delete them, so the merge sets this week's times on the
+	// items already there, unhides what the doc names, hides what it doesn't, and
+	// leaves every block it has no content for untouched.
+
+	function normTitle( text ) {
+		return String( text || '' ).toLowerCase().replace( /[^a-z0-9]+/g, ' ' ).replace( /\s+/g, ' ' ).trim();
+	}
+
+	// Words that carry no identity, so matching shouldn't weigh them.
+	var SVC_STOPWORDS = {
+		the: 1, a: 1, an: 1, and: 1, at: 1, for: 1, of: 1, with: 1,
+		service: 1, services: 1, shul: 1,
+	};
+
+	// The same service is spelled several ways across a year of newsletters, and
+	// the doc and the blocks rarely agree. Fold the variants onto one spelling.
+	var SVC_SYNONYMS = {
+		minchah: 'mincha', minha: 'mincha', mincho: 'mincha', minchoh: 'mincha',
+		mariv: 'maariv', arvit: 'maariv', maariv: 'maariv',
+		shacharis: 'shacharit', shachris: 'shacharit', shacharith: 'shacharit',
+		kabbalas: 'kabbalat', kabbolas: 'kabbalat',
+		tefilla: 'tefillah', tefila: 'tefillah', tefillas: 'tefillah',
+		childrens: 'children', child: 'children', kids: 'children', kid: 'children',
+		womens: 'women', ladies: 'women',
+		hashkomo: 'hashkama', hashkoma: 'hashkama', hashkomoh: 'hashkama',
+		youths: 'youth', birthdays: 'birthday',
+	};
+
+	function svcTokens( label ) {
+		return String( label || '' )
+			.toLowerCase()
+			.replace( /[’'`‘]/g, '' )            // ma'ariv → maariv
+			.replace( /&/g, ' and ' )
+			.replace( /[^a-z0-9]+/g, ' ' )
+			.trim()
+			.split( /\s+/ )
+			.map( function ( w ) { return SVC_SYNONYMS[ w ] || w; } )
+			.filter( function ( w ) { return w && ! SVC_STOPWORDS[ w ]; } );
+	}
+
+	function svcKey( label ) { return svcTokens( label ).join( ' ' ); }
+
+	// Jaccard, so a two-word label can't score highly just by sitting inside a
+	// six-word one — that case is pass 2's job, with its own length guard.
+	function overlap( a, b ) {
+		if ( ! a.length || ! b.length ) return 0;
+		var seen = {}, hits = 0;
+		b.forEach( function ( w ) { seen[ w ] = true; } );
+		a.forEach( function ( w ) { if ( seen[ w ] ) hits++; } );
+		return hits / ( a.length + b.length - hits );
+	}
+
+	// Pair each parsed line with an existing item, in three widening passes so a
+	// loose fuzzy hit can never claim an item that a later line matches exactly.
+	function matchServiceItems( existing, parsedItems ) {
+		var slots = [], subs = [], group = null;
+		existing.forEach( function ( item, i ) {
+			if ( ! item ) return;
+			// Sub-headings are structure, never times — but they do name a group,
+			// and the doc sometimes writes one row where the block breaks that group
+			// into several items ("Monday - Thursday" against "Mincha Only" and
+			// "Ma'ariv Only"). Keep them aside with their members.
+			if ( 'sub' === item.kind ) {
+				group = { index: i, item: item, key: svcKey( item.label ),
+					tokens: svcTokens( item.label ), members: [], hit: false };
+				subs.push( group );
+				return;
+			}
+			var slot = { index: i, item: item, key: svcKey( item.label ),
+				tokens: svcTokens( item.label ), taken: false, group: group };
+			slots.push( slot );
+			if ( group ) group.members.push( slot );
+		} );
+
+		var pairs   = [];
+		var added   = [];
+		var pending = ( parsedItems || [] ).filter( function ( p ) { return p && ( p.label || p.time ); } );
+
+		function take( parsedItem, slot ) {
+			slot.taken = true;
+			pairs.push( { parsed: parsedItem, slot: slot } );
+		}
+
+		function freeSlots() {
+			return slots.filter( function ( s ) { return ! s.taken; } );
+		}
+
+		// 1 — identical keys.
+		pending = pending.filter( function ( p ) {
+			var key = svcKey( p.label );
+			if ( ! key ) return true;
+			var hit = freeSlots().filter( function ( s ) { return s.key === key; } )[0];
+			if ( ! hit ) return true;
+			take( p, hit );
+			return false;
+		} );
+
+		// 2 — one label contains the other, whole words only: the doc's "Ma'ariv"
+		// against the block's "Ma'ariv when Shabbat ends", or its "Kabbalat
+		// Shabbat" against "Community Kabbalat Shabbat service".
+		pending = pending.filter( function ( p ) {
+			var key = svcKey( p.label );
+			if ( key.length < 4 ) return true;
+			var hit = freeSlots().filter( function ( s ) {
+				if ( s.key.length < 4 ) return false;
+				return ( ' ' + s.key + ' ' ).indexOf( ' ' + key + ' ' ) !== -1 ||
+					( ' ' + key + ' ' ).indexOf( ' ' + s.key + ' ' ) !== -1;
+			} )[0];
+			if ( ! hit ) return true;
+			take( p, hit );
+			return false;
+		} );
+
+		// 3 — best token overlap, if it clears the threshold.
+		pending.forEach( function ( p ) {
+			var tokens = svcTokens( p.label );
+			var best = null, bestScore = 0;
+			freeSlots().forEach( function ( s ) {
+				var score = overlap( tokens, s.tokens );
+				if ( score > bestScore ) { bestScore = score; best = s; }
+			} );
+			if ( best && bestScore >= 0.6 ) { take( p, best ); return; }
+			added.push( p );
+		} );
+
+		// 4 — a line that matched no item may be naming a sub-heading instead. It
+		// isn't a new service, so it must not be appended: treat it as "this group
+		// is on this week", which spares the group's items from being hidden.
+		added = added.filter( function ( p ) {
+			var key = svcKey( p.label );
+			if ( ! key ) return true;
+			var hit = subs.filter( function ( s ) {
+				if ( s.hit || ! s.key ) return false;
+				return s.key === key ||
+					( ' ' + s.key + ' ' ).indexOf( ' ' + key + ' ' ) !== -1 ||
+					( ' ' + key + ' ' ).indexOf( ' ' + s.key + ' ' ) !== -1;
+			} )[0];
+			if ( ! hit ) return true;
+			hit.hit = true;
+			return false;
+		} );
+
+		return { pairs: pairs, added: added, slots: slots, subs: subs };
+	}
+
+	// Put one parsed column's times onto one existing column.
+	function mergeColumnInto( column, parsedColumn, where, log ) {
+		if ( ! column ) return;
+		if ( ! Array.isArray( column.items ) ) column.items = [];
+
+		var m = matchServiceItems( column.items, parsedColumn.items );
+
+		m.pairs.forEach( function ( pair ) {
+			var item = pair.slot.item;
+			// Only overwrite the time when the doc actually gives one. A line that
+			// names a service without a time would otherwise blank a standing time
+			// that has been right for years.
+			if ( pair.parsed.time ) {
+				item.time = pair.parsed.time;
+			} else {
+				log.push( where + ': “' + item.label + '” named with no time — left as “' + ( item.time || 'blank' ) + '”' );
+			}
+			if ( pair.parsed.notes ) item.notes = pair.parsed.notes;
+			if ( item.hidden ) {
+				delete item.hidden;
+				log.push( where + ': showing “' + item.label + '”' );
+			}
+		} );
+
+		// Everything the doc didn't name isn't on this week. Hiding rather than
+		// deleting is what keeps the library intact for next week.
+		m.slots.forEach( function ( slot ) {
+			if ( slot.taken || slot.item.hidden ) return;
+			// The doc named this item's group rather than the item, so it says
+			// nothing either way — leave the group's items alone.
+			if ( slot.group && slot.group.hit ) return;
+			slot.item.hidden = true;
+			log.push( where + ': hiding “' + slot.item.label + '” — not in the doc this week' );
+		} );
+
+		m.subs.forEach( function ( s ) {
+			if ( ! s.hit ) return;
+			var kept = s.members.filter( function ( x ) { return ! x.taken; } ).length;
+			if ( ! kept ) return;
+			log.push( where + ': “' + s.item.label + '” is on this week, but the doc gives it one line ' +
+				'where this block has ' + kept + ' — those ' + kept + ' left as they are, check the times' );
+		} );
+
+		// A service the column has never carried goes on the end, visible, where
+		// it can be seen and dragged into place.
+		m.added.forEach( function ( p ) {
+			column.items.push( { label: p.label, color: '', time: p.time || '', notes: p.notes || '' } );
+			log.push( where + ': added “' + ( p.label || p.time ) + '” at the end — drag it into place' );
+		} );
+	}
+
+	// Match the doc's columns to the block's. The email doesn't always use the
+	// doc's shape: the live email keeps Friday night as a single Service List
+	// where the doc has two columns, so a one-column block takes every parsed
+	// column flattened into it and a two-column block pairs its sides by name,
+	// falling back to position when the names say nothing.
+	function mergeServices( block, section, roleLabel, log ) {
+		var parsedCols = ( section.columns || [] ).filter( function ( c ) { return c.items && c.items.length; } );
+		if ( ! parsedCols.length ) return;
+
+		if ( 'service_list_two' !== block.type ) {
+			// One column: flatten. For Friday night that gives one item per shul,
+			// named by the doc's column heading, which is exactly how the live
+			// email's Friday Night list is written.
+			var flat = [];
+			parsedCols.forEach( function ( c ) { flat = flat.concat( c.items ); } );
+			mergeColumnInto( block, { items: flat }, roleLabel, log );
+			return;
+		}
+
+		var taken = {};
+		[ 'left', 'right' ].forEach( function ( side ) {
+			var target = block[ side ];
+			if ( ! target ) return;
+			var tKey = svcKey( target.title );
+			var pick = -1;
+
+			for ( var i = 0; i < parsedCols.length; i++ ) {
+				if ( taken[ i ] ) continue;
+				var cKey = svcKey( parsedCols[ i ].title );
+				if ( ! tKey || ! cKey ) continue;
+				if ( cKey === tKey ||
+					( ' ' + cKey + ' ' ).indexOf( ' ' + tKey + ' ' ) !== -1 ||
+					( ' ' + tKey + ' ' ).indexOf( ' ' + cKey + ' ' ) !== -1 ) { pick = i; break; }
+			}
+
+			if ( pick === -1 ) {
+				// Nothing matched by name — take the next column the doc still has,
+				// in order, which is right whenever both sides are unnamed or the
+				// headings simply differ from the block's.
+				for ( var j = 0; j < parsedCols.length; j++ ) {
+					if ( ! taken[ j ] ) { pick = j; break; }
+				}
+				if ( pick !== -1 ) {
+					log.push( roleLabel + ': “' + ( parsedCols[ pick ].title || 'unnamed' ) +
+						'” → the ' + side + ' column (“' + ( target.title || 'untitled' ) + '”) by position, not by name' );
+				}
+			}
+
+			if ( pick === -1 ) return;
+			taken[ pick ] = true;
+			mergeColumnInto( target, parsedCols[ pick ], roleLabel + ' · ' + ( target.title || side ), log );
+		} );
+
+		parsedCols.forEach( function ( c, i ) {
+			if ( taken[ i ] ) return;
+			log.push( roleLabel + ': column “' + ( c.title || 'unnamed' ) + '” had nowhere to go — ' +
+				c.items.length + ' time' + ( 1 === c.items.length ? '' : 's' ) + ' left out' );
+		} );
+	}
+
+	// Shabbat times: the header fields, then one row per label the block carries.
+	// The doc offers six rows and the live block keeps two, so unmatched rows are
+	// reported rather than added — the block's row list is a design decision.
+	function mergeTimes( block, parsedBlock, roleLabel, log ) {
+		[ 'parsha', 'subtitle', 'dates', 'hebrew_date' ].forEach( function ( key ) {
+			if ( parsedBlock[ key ] ) block[ key ] = parsedBlock[ key ];
+		} );
+
+		if ( ! Array.isArray( block.times ) ) block.times = [];
+		var rows = block.times.map( function ( row ) {
+			return { row: row, key: normTitle( row.label ), taken: false };
+		} );
+
+		( parsedBlock.times || [] ).forEach( function ( parsedRow ) {
+			var key = normTitle( parsedRow.label );
+			var hit = rows.filter( function ( r ) { return ! r.taken && r.key === key; } )[0];
+			if ( ! hit ) {
+				log.push( roleLabel + ': no “' + parsedRow.label + '” row in this block — ' +
+					parsedRow.time + ' left out' );
+				return;
+			}
+			hit.taken = true;
+			hit.row.time = parsedRow.time;
+		} );
+
+		log.push( roleLabel + ': ' + rows.filter( function ( r ) { return r.taken; } ).length +
+			' of ' + rows.length + ' times set' +
+			( parsedBlock.parsha ? ', parsha “' + parsedBlock.parsha + '”' : '' ) );
+	}
+
+	// ── Finding each section's block ─────────────────────────────────────────
+	// An explicit import_role set on the block always wins. Where none is set the
+	// merge guesses from type and title — enough to get a first import onto an
+	// email nobody has wired up yet, and deliberately silent where a guess could
+	// go wrong. A template's section headers are blanked by "Clear all content",
+	// so the D'var Torah and Simcha text blocks can't be recognised at all: those
+	// need the role set by hand, once, and the report says so.
+
+	var NOTICE_TITLES = [
+		{ re: /^mazal tov/,       role: 'mazal_tov' },
+		{ re: /^long life/,       role: 'long_life' },
+		{ re: /^stone setting/,   role: 'stone_settings' },
+		{ re: /^sponsorship/,     role: 'sponsorships' },
+		{ re: /^special day/,     role: 'special_days' },
+	];
+
+	function guessRole( block, index, blocks ) {
+		var title = normTitle( block.title );
+
+		if ( 'shabbat_times' === block.type ) return 'shabbat_times';
+		if ( 'yahrzeit_list' === block.type ) return 'yahrzeits';
+
+		if ( 'notice_list' === block.type ) {
+			var hit = NOTICE_TITLES.filter( function ( n ) { return n.re.test( title ); } )[0];
+			return hit ? hit.role : '';
+		}
+
+		if ( 'service_list' === block.type || 'service_list_two' === block.type ) {
+			if ( /weekday/.test( title ) ) return 'weekday_services';
+			if ( /friday/.test( title ) )  return 'friday_night';
+			if ( /shabbat/.test( title ) ) return 'shabbat_services';
+			// Untitled service blocks sit under a heading that names them.
+			var head = previousHeading( blocks, index );
+			if ( /weekday/.test( head ) ) return 'weekday_services';
+			if ( /friday/.test( head ) )  return 'friday_night';
+			if ( /shabbat/.test( head ) ) return 'shabbat_services';
+			return '';
+		}
+
+		if ( 'text' === block.type || 'update' === block.type ) {
+			if ( /\bwelcome\b/.test( normTitle( block.css_class ) ) ) return 'welcome';
+			var heading = previousHeading( blocks, index );
+			if ( /d ?var torah/.test( heading ) ) return 'dvar_torah';
+			if ( /^simcha/.test( heading ) )      return 'simcha';
+			return '';
+		}
+
+		return '';
+	}
+
+	// The nearest Section Header above a block, for blocks that only make sense
+	// under their heading.
+	function previousHeading( blocks, index ) {
+		for ( var i = index - 1; i >= 0; i-- ) {
+			if ( 'section_header' === blocks[ i ].type ) return normTitle( blocks[ i ].title );
+		}
+		return '';
+	}
+
+	// role → { block, guessed }, explicit roles first so a guess can never
+	// outrank one. The result is kept outside the blocks themselves: they get
+	// JSON-serialised on save, and a bookkeeping flag has no business in there.
+	function resolveTargets( blocks ) {
+		var targets = {}, claimed = {};
+
+		blocks.forEach( function ( block, i ) {
+			if ( ! block.import_role || targets[ block.import_role ] ) return;
+			targets[ block.import_role ] = { block: block, guessed: false };
+			claimed[ i ] = true;
+		} );
+
+		blocks.forEach( function ( block, i ) {
+			if ( claimed[ i ] ) return;
+			var role = guessRole( block, i, blocks );
+			if ( ! role || targets[ role ] ) return;
+			targets[ role ] = { block: block, guessed: true };
+		} );
+
+		return targets;
+	}
+
+	// Apply a week to the blocks already in the editor. Returns a log for the
+	// report; `sections` the email has no block for are handed back as leftovers
+	// so nothing from the doc is silently dropped.
+	function planMerge( blocks, parsed ) {
+		var targets   = resolveTargets( blocks );
+		var roles     = window.mjmlEbEditor.importRoles();
+		var log       = [];
+		var leftovers = [];
+
+		Object.keys( parsed.sections ).forEach( function ( role ) {
+			var section = parsed.sections[ role ];
+			var label   = ( roles[ role ] || { label: role } ).label;
+			var target  = targets[ role ];
+
+			if ( ! target ) {
+				leftovers.push( { role: role, label: label, section: section } );
+				return;
+			}
+			var block = target.block;
+			if ( roles[ role ] && roles[ role ].types.indexOf( block.type ) === -1 ) {
+				leftovers.push( { role: role, label: label, section: section, wrongType: block.type } );
+				return;
+			}
+
+			var via = target.guessed ? label + ' (matched by title)' : label;
+
+			switch ( section.kind ) {
+				case 'times':
+					mergeTimes( block, section.times, via, log );
+					break;
+				case 'services':
+					mergeServices( block, section, via, log );
+					break;
+				case 'yahrzeits':
+					block.items_text = section.text;
+					log.push( via + ': list replaced' );
+					break;
+				case 'list':
+					block.content = listHtml( section.lines );
+					log.push( via + ': ' + section.lines.length + ' line' +
+						( 1 === section.lines.length ? '' : 's' ) + ' set' );
+					break;
+				case 'byline':
+					block.content = bylineHtml( section.lines );
+					log.push( via + ': set, by ' + plainText( section.lines[0] ) );
+					break;
+				case 'paras':
+					block.content = parasHtml( section.lines );
+					log.push( via + ': ' + section.lines.length + ' paragraph' +
+						( 1 === section.lines.length ? '' : 's' ) + ' set' );
+					break;
+			}
+
+			// A section the doc filled this week shouldn't stay hidden.
+			if ( block.hidden ) {
+				delete block.hidden;
+				log.push( via + ': block un-hidden' );
+			}
+		} );
+
+		// A roleable block the doc said nothing about this week — Stone Settings in
+		// most weeks — is emptied and hidden, which is what it would be by hand.
+		Object.keys( roles ).forEach( function ( role ) {
+			if ( parsed.sections[ role ] ) return;
+			var target = targets[ role ];
+			if ( ! target ) return;
+			var block = target.block;
+			if ( 'notice_list' !== block.type || block.hidden ) return;
+			block.content = listHtml( [] );
+			block.hidden  = true;
+			log.push( roles[ role ].label + ': nothing in the doc — emptied and hidden' );
+		} );
+
+		return { log: log, leftovers: leftovers, targets: targets };
 	}
 
 	// ── Modal ────────────────────────────────────────────────────────────────
@@ -554,6 +1120,11 @@ jQuery( function ( $ ) {
 		$paste.empty();
 		$report.empty().prop( 'hidden', true );
 		$insert.prop( 'disabled', true );
+		// Always open on merge: it is the weekly job, and the destructive mode
+		// should never be the one left armed from last time.
+		$( '#mjml-doc-import-mode-merge' ).prop( 'checked', true );
+		$( '.mjml-doc-import-leftovers' ).prop( 'hidden', false );
+		syncInsertLabel();
 		$modal.prop( 'hidden', false );
 		setTimeout( function () { $paste.focus(); }, 50 );
 	}
@@ -563,22 +1134,98 @@ jQuery( function ( $ ) {
 		$paste.empty();
 	}
 
+	function currentMode() {
+		return $( 'input[name="mjml-doc-import-mode"]:checked' ).val() || 'merge';
+	}
+
+	function wantsLeftovers() {
+		return $( '#mjml-doc-import-leftovers' ).is( ':checked' );
+	}
+
+	// "Insert blocks" is wrong for a merge, which mostly changes blocks that are
+	// already there and may insert nothing at all.
+	function syncInsertLabel() {
+		var mode = currentMode();
+		$insert.text( 'merge' === mode ? 'Update email'
+			: ( 'replace' === mode ? 'Replace email' : 'Add blocks' ) );
+	}
+
+	// A block for a parsed section the email has no place for, so turning the
+	// leftovers option on can't lose the week's content.
+	function blockForSection( role, label, section ) {
+		switch ( section.kind ) {
+			case 'times':     return section.times;
+			case 'yahrzeits': return { type: 'yahrzeit_list', items_text: section.text };
+			case 'list':      return noticeBlock( label, section.lines );
+			case 'byline':    return { type: 'text', css_class: '', content: bylineHtml( section.lines ) };
+			case 'paras':     return { type: 'text', css_class: '', content: parasHtml( section.lines ) };
+			case 'services':
+				return {
+					type: 'service_list_two',
+					title: section.session || label,
+					intro: '',
+					left:  section.columns[0] || { title: '', title_color: '', items: [] },
+					right: section.columns[1] || { title: '', title_color: '', items: [] },
+				};
+		}
+		return null;
+	}
+
+	function list( items ) {
+		return '<ul>' + items.map( function ( line ) { return '<li>' + esc( line ) + '</li>'; } ).join( '' ) + '</ul>';
+	}
+
 	function renderReport( result ) {
 		var html = '';
 
 		if ( result.error ) {
-			html = '<p class="mjml-doc-import-error">' + esc( result.error ) + '</p>';
+			$report.html( '<p class="mjml-doc-import-error">' + esc( result.error ) + '</p>' ).prop( 'hidden', false );
 			$insert.prop( 'disabled', true );
-		} else {
-			html += '<p><strong>' + result.blocks.length + ' blocks</strong> ready to insert:</p><ul>';
-			result.report.forEach( function ( line ) { html += '<li>' + esc( line ) + '</li>'; } );
-			html += '</ul>';
-			if ( result.skipped.length ) {
-				html += '<p class="mjml-doc-import-skipped"><strong>Left out:</strong></p><ul class="mjml-doc-import-skipped">';
-				result.skipped.forEach( function ( line ) { html += '<li>' + esc( line ) + '</li>'; } );
-				html += '</ul>';
+			return;
+		}
+
+		var mode = currentMode();
+
+		html += '<p><strong>Read from the doc:</strong></p>' + list( result.report );
+
+		if ( 'merge' === mode ) {
+			// Plan against a copy: the preview must not touch the editor's blocks,
+			// and the real run recomputes from the same sections on insert.
+			var plan = planMerge( JSON.parse( JSON.stringify( window.mjmlEbEditor.getBlocks() ) ), result );
+
+			html += plan.log.length
+				? '<p><strong>Changes to this email:</strong></p>' + list( plan.log )
+				: '<p class="mjml-doc-import-skipped">Nothing in this email matched the doc. Set “Import from doc” on the blocks that should receive each section.</p>';
+
+			if ( plan.leftovers.length ) {
+				html += '<p class="mjml-doc-import-skipped"><strong>No block to update:</strong></p>' +
+					'<ul class="mjml-doc-import-skipped">' +
+					plan.leftovers.map( function ( l ) {
+						return '<li>' + esc( l.label ) + ( l.wrongType
+							? ' — assigned to a ' + esc( l.wrongType ) + ' block, which can\'t hold it'
+							: ' — no block has this role' ) +
+							( wantsLeftovers() ? ' (will be added at the end)' : '' ) + '</li>';
+					} ).join( '' ) + '</ul>';
 			}
+
+			$insert.prop( 'disabled', ! plan.log.length && ! ( wantsLeftovers() && plan.leftovers.length ) );
+		} else {
+			html += '<p><strong>' + result.blocks.length + ' blocks</strong> to ' +
+				( 'replace' === mode ? 'replace this email with' : 'add at the end' ) + '.</p>';
 			$insert.prop( 'disabled', ! result.blocks.length );
+		}
+
+		if ( result.flyers.length ) {
+			html += '<p class="mjml-doc-import-skipped"><strong>Flyers to upload by hand:</strong></p>' +
+				'<ul class="mjml-doc-import-skipped">' +
+				result.flyers.map( function ( f ) { return '<li>' + esc( f ) + '</li>'; } ).join( '' ) + '</ul>';
+		}
+
+		var left = result.skipped.concat( result.noRole );
+		if ( left.length ) {
+			html += '<p class="mjml-doc-import-skipped"><strong>Left out:</strong></p>' +
+				'<ul class="mjml-doc-import-skipped">' +
+				left.map( function ( l ) { return '<li>' + esc( l ) + '</li>'; } ).join( '' ) + '</ul>';
 		}
 
 		$report.html( html ).prop( 'hidden', false );
@@ -590,6 +1237,14 @@ jQuery( function ( $ ) {
 			parsed = parse( $paste[0] );
 			renderReport( parsed );
 		}, 30 );
+	} );
+
+	// Switching mode or the leftovers option changes what the report says, and the
+	// merge preview has to be recomputed against the editor as it stands.
+	$( document ).on( 'change', 'input[name="mjml-doc-import-mode"], #mjml-doc-import-leftovers', function () {
+		$( '.mjml-doc-import-leftovers' ).prop( 'hidden', 'merge' !== currentMode() );
+		syncInsertLabel();
+		if ( parsed ) renderReport( parsed );
 	} );
 
 	$( '#mjml-doc-import-btn' ).on( 'click', function ( e ) {
@@ -610,9 +1265,32 @@ jQuery( function ( $ ) {
 
 	$insert.on( 'click', function ( e ) {
 		e.preventDefault();
-		if ( ! parsed || ! parsed.blocks.length || ! window.mjmlEbEditor ) return;
+		if ( ! parsed || parsed.error || ! window.mjmlEbEditor ) return;
 
-		var replace = $( '#mjml-doc-import-replace' ).is( ':checked' );
+		var mode = currentMode();
+
+		if ( 'merge' === mode ) {
+			// Run the same plan again, this time on the editor's own array. Done on
+			// the live blocks rather than on the previewed copy so a change made in
+			// the editor while the modal was open isn't quietly thrown away.
+			var blocks = window.mjmlEbEditor.getBlocks();
+			var plan   = planMerge( blocks, parsed );
+
+			if ( wantsLeftovers() ) {
+				plan.leftovers.forEach( function ( l ) {
+					var block = blockForSection( l.role, l.label, l.section );
+					if ( block ) blocks.push( block );
+				} );
+			}
+
+			window.mjmlEbEditor.commit();
+			closeModal();
+			return;
+		}
+
+		if ( ! parsed.blocks.length ) return;
+
+		var replace = 'replace' === mode;
 		if ( replace && window.mjmlEbEditor.blockCount() &&
 			! window.confirm( 'Replace all ' + window.mjmlEbEditor.blockCount() + ' existing blocks with the imported ones?' ) ) {
 			return;

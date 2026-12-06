@@ -38,6 +38,18 @@ $is_template = $template && MJML_Post_Type::STATUS_TEMPLATE === $template->post_
 					        title="<?php esc_attr_e( 'Paste a week from the newsletter doc and build the blocks', 'mjml-email-builder' ); ?>">
 						<?php esc_html_e( 'Import from doc', 'mjml-email-builder' ); ?>
 					</button>
+					<?php /* Restored (v2.4.29). Templatize only accepts a published email; a template offers the reverse. */ ?>
+					<?php if ( $template && $is_template ) : ?>
+						<button id="mjml-use-template-btn" class="mjml-more-item" type="button" role="menuitem"
+						        title="<?php esc_attr_e( 'Start a new email from this template', 'mjml-email-builder' ); ?>">
+							<?php esc_html_e( 'Use this template', 'mjml-email-builder' ); ?>
+						</button>
+					<?php elseif ( $template && 'publish' === $template->post_status ) : ?>
+						<button id="mjml-templatize-btn" class="mjml-more-item" type="button" role="menuitem"
+						        title="<?php esc_attr_e( 'Save a copy of this email as a reusable template', 'mjml-email-builder' ); ?>">
+							<?php esc_html_e( 'Save as template', 'mjml-email-builder' ); ?>
+						</button>
+					<?php endif; ?>
 					<button id="mjml-copy-mjml-btn" class="mjml-more-item" type="button" role="menuitem">
 						<?php esc_html_e( 'Copy MJML', 'mjml-email-builder' ); ?>
 					</button>
@@ -71,7 +83,7 @@ $is_template = $template && MJML_Post_Type::STATUS_TEMPLATE === $template->post_
 		<div class="mjml-doc-import-dialog" role="dialog" aria-modal="true" aria-labelledby="mjml-doc-import-title">
 			<h2 id="mjml-doc-import-title"><?php esc_html_e( 'Import from the newsletter doc', 'mjml-email-builder' ); ?></h2>
 			<p class="mjml-doc-import-help">
-				<?php esc_html_e( 'Open the week\'s tab in the doc, select everything from "This Shabbat" down to the last box, copy, and paste it below.', 'mjml-email-builder' ); ?>
+				<?php esc_html_e( 'Open the week\'s tab in the doc, select everything from "This Shabbat" down to the last box, copy, and paste it below. You\'ll see exactly what would change before anything is applied.', 'mjml-email-builder' ); ?>
 			</p>
 
 			<div id="mjml-doc-import-paste" class="mjml-doc-import-paste" contenteditable="true"
@@ -79,11 +91,32 @@ $is_template = $template && MJML_Post_Type::STATUS_TEMPLATE === $template->post_
 
 			<div id="mjml-doc-import-report" class="mjml-doc-import-report" hidden></div>
 
-			<div class="mjml-doc-import-actions">
-				<label class="mjml-doc-import-replace">
-					<input type="checkbox" id="mjml-doc-import-replace">
-					<?php esc_html_e( 'Replace the blocks already in this email', 'mjml-email-builder' ); ?>
+			<?php /* Merge is the weekly job: the Thursday email keeps a lot of standing
+			         content the doc never mentions, and its service blocks hold a
+			         curated library of items that this week's paste only picks from —
+			         so updating the blocks in place is the default, and building new
+			         ones is the exception. */ ?>
+			<div class="mjml-doc-import-modes">
+				<label>
+					<input type="radio" name="mjml-doc-import-mode" id="mjml-doc-import-mode-merge" value="merge" checked>
+					<strong><?php esc_html_e( 'Update this email', 'mjml-email-builder' ); ?></strong>
+					<span class="mjml-doc-import-mode-note"><?php esc_html_e( 'Fills in the blocks already here and leaves the rest alone.', 'mjml-email-builder' ); ?></span>
 				</label>
+				<label>
+					<input type="radio" name="mjml-doc-import-mode" value="append">
+					<?php esc_html_e( 'Add as new blocks at the end', 'mjml-email-builder' ); ?>
+				</label>
+				<label>
+					<input type="radio" name="mjml-doc-import-mode" value="replace">
+					<?php esc_html_e( 'Replace everything in this email', 'mjml-email-builder' ); ?>
+				</label>
+				<label class="mjml-doc-import-leftovers">
+					<input type="checkbox" id="mjml-doc-import-leftovers" checked>
+					<?php esc_html_e( 'Add sections that have no block to update at the end', 'mjml-email-builder' ); ?>
+				</label>
+			</div>
+
+			<div class="mjml-doc-import-actions">
 				<span class="mjml-doc-import-spacer"></span>
 				<button id="mjml-doc-import-cancel" class="button" type="button"><?php esc_html_e( 'Cancel', 'mjml-email-builder' ); ?></button>
 				<button id="mjml-doc-import-insert" class="button button-primary" type="button" disabled>

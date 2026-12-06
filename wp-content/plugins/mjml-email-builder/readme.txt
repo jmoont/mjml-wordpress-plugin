@@ -4,7 +4,7 @@ Tags: mjml, email, templates, newsletter
 Requires at least: 5.8
 Tested up to: 6.5
 Requires PHP: 7.4
-Stable tag: 2.4.28
+Stable tag: 2.4.30
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -73,6 +73,17 @@ Use **Settings → Export** to download a JSON bundle containing your themes plu
 Yes. The preview iframe runs with `sandbox="allow-same-origin"` only — scripts inside the email cannot execute. Email clients don't run scripts either, so this matches real-world behaviour.
 
 == Changelog ==
+
+= 2.4.30 =
+* "Import from doc" can now update the email you already have instead of only building new blocks. The new default, "Update this email", matches each section of the week's paste to the block that holds it and fills that block in, leaving everything else alone — so the standing content (BES Care, CRP, Safeguarding, the Daf Hashavua links) and the service-item libraries survive an import. Appending and replacing are still there as the other two options.
+* Service lists are merged rather than rebuilt: a service the doc names this week has its time set and is un-hidden, one it doesn't name is hidden rather than deleted, and one the list has never carried is added at the end for you to drag into place. Matching tolerates the spelling drift between the doc and the blocks ("Minchah"/"Mincha", "Ma'ariv"/"Maariv", "&"/"and"), and matches a doc line "Ma'ariv" against a block's "Ma'ariv when Shabbat ends".
+* Blocks have an "Import from doc" setting naming which part of the week updates them, shown as a badge on the block header. Roles are guessed from block types and titles where that is safe, which is enough for a first import; set it by hand where a guess can't work — a template's section headers are blank after "Clear all content", so the D'var Torah and Simcha text blocks can't be recognised any other way.
+* Nothing is applied until you have seen it: the report lists every change the import would make, every section that has no block to receive it, and the flyers still to upload by hand. Sections with nowhere to go are added at the end unless you turn that off.
+* Where the doc gives a group one line and the block breaks that group into several items (a weekday "Monday - Thursday" sub-heading over separate Mincha and Ma'ariv times), the import leaves those items alone and says so, rather than hiding them or adding a duplicate.
+* Fixed: the writer's name on the Intro and D'var Torah sections came through double-bolded, because the doc already marks it bold and the importer wrapped it again.
+
+= 2.4.29 =
+* Templates are reachable again: the "Templates" tab is back on the Emails list, with "Save as template" as a row action and in the editor's … menu, and "Use this template" on a template. The backend handlers were never removed — only the UI was hidden in 2.4.3 — so any template posts saved before still work.
 
 = 2.4.28 =
 * Shabbat Times: the detail and notes fields on a time row now accept a little inline HTML, so `<br>` gives a line break inside the italics and `<strong>` / `<em>` work too. Everything else is still escaped, so a stray `&` or `<` comes out as text rather than breaking the email.
