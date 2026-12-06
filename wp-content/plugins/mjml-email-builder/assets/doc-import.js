@@ -286,7 +286,7 @@ jQuery( function ( $ ) {
 		var times = [];
 		TIME_ROWS.forEach( function ( row ) {
 			if ( ! values[ row.key ] ) return;
-			times.push( { label: row.label, detail: row.detail, time: values[ row.key ], bold: row.bold } );
+			times.push( { label: row.label, detail: row.detail, time: values[ row.key ], notes: '', bold: row.bold } );
 		} );
 
 		if ( ! values['parsha'] && ! times.length ) return null;

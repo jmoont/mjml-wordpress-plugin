@@ -779,10 +779,10 @@ jQuery( function ( $ ) {
 			type: 'shabbat_times', id: makeId(),
 			parsha: 'Shabbat Name', subtitle: '', dates: '1 - 2 May 2026', hebrew_date: '15 Iyar 5786',
 			times: [
-				{ label: 'Earliest Lighting', detail: 'Plag HaMincha', time: '6.51pm', bold: false },
-				{ label: 'Community Candle Lighting', detail: '', time: '7.30pm', bold: true },
-				{ label: 'Shabbat Begins', detail: '', time: '8.09pm', bold: true },
-				{ label: 'Shabbat Ends', detail: '', time: '9.19pm', bold: true },
+				{ label: 'Earliest Lighting', detail: 'Plag HaMincha', time: '6.51pm', notes: '', bold: false },
+				{ label: 'Community Candle Lighting', detail: '', time: '7.30pm', notes: '', bold: true },
+				{ label: 'Shabbat Begins', detail: '', time: '8.09pm', notes: '', bold: true },
+				{ label: 'Shabbat Ends', detail: '', time: '9.19pm', notes: '', bold: true },
 			],
 		}; },
 
@@ -935,7 +935,7 @@ jQuery( function ( $ ) {
 				block.subtitle = '';
 				block.dates = '';
 				block.hebrew_date = '';
-				( block.times || [] ).forEach( function( row ) { row.time = ''; } );
+				( block.times || [] ).forEach( function( row ) { row.time = ''; row.notes = ''; } );
 				return;
 			case 'service_list':
 				block.intro = '';
@@ -1244,18 +1244,34 @@ jQuery( function ( $ ) {
 		return $sel;
 	}
 
+	// One row of the Shabbat times list. Carries the same drag / hide /
+	// duplicate / delete controls as a service-items row (buildServiceRow), so
+	// times reorder, copy and get excluded from the compile the same way.
+	// Tooltip for the fields escInline() lets inline tags through on.
+	var INLINE_FIELD_HINT = 'Italic text. <br> makes a line break; <strong> and <em> also work.';
+
+	function buildShabbatTimeRow( t, i ) {
+		var $row = $( '<div class="mjml-repeat-row"></div>' )
+			.attr( 'data-index', i )
+			.toggleClass( 'is-hidden', !! t.hidden );
+		$row.append( '<span class="mjml-svc-drag dashicons dashicons-move" title="Drag to reorder"></span>' );
+		$row.append( $( '<input type="text" class="mjml-svc-label" placeholder="Label">' ).val( t.label || '' ) );
+		$row.append( $( '<input type="text" class="mjml-svc-detail" placeholder="Detail (italic)">' ).attr( 'title', INLINE_FIELD_HINT ).val( t.detail || '' ) );
+		$row.append( $( '<input type="text" class="mjml-svc-time" placeholder="Time">' ).val( t.time || '' ) );
+		$row.append( $( '<input type="text" class="mjml-svc-notes" placeholder="Notes (italic)">' ).attr( 'title', INLINE_FIELD_HINT ).val( t.notes || '' ) );
+		$row.append( $( '<label class="mjml-svc-bold-label"><input type="checkbox" class="mjml-svc-bold"> Bold</label>' ).find( 'input' ).prop( 'checked', !! t.bold ).end() );
+		$row.append( svcHideButton( t ) );
+		$row.append( $( '<button type="button" class="button-link mjml-svc-dup" title="Duplicate"><span class="dashicons dashicons-admin-page"></span></button>' ) );
+		$row.append( $( '<button type="button" class="button-link mjml-svc-del" title="Remove">×</button>' ) );
+		return $row;
+	}
+
 	function buildShabbatTimesEditor( block ) {
-		var $wrap = $( '<div class="mjml-repeat" data-key="times"></div>' );
+		var $wrap = $( '<div class="mjml-repeat mjml-repeat-times" data-key="times"></div>' );
 		$wrap.append( '<p class="mjml-field-label">Times</p>' );
 		var $list = $( '<div class="mjml-repeat-list"></div>' );
 		( block.times || [] ).forEach( function(t, i) {
-			var $row = $( '<div class="mjml-repeat-row"></div>' ).attr( 'data-index', i );
-			$row.append( $( '<input type="text" class="mjml-svc-label" placeholder="Label">' ).val( t.label || '' ) );
-			$row.append( $( '<input type="text" class="mjml-svc-detail" placeholder="Detail (italic)">' ).val( t.detail || '' ) );
-			$row.append( $( '<input type="text" class="mjml-svc-time" placeholder="Time">' ).val( t.time || '' ) );
-			$row.append( $( '<label class="mjml-svc-bold-label"><input type="checkbox" class="mjml-svc-bold"> Bold</label>' ).find( 'input' ).prop( 'checked', !! t.bold ).end() );
-			$row.append( $( '<button type="button" class="button-link mjml-svc-del" title="Remove">×</button>' ) );
-			$list.append( $row );
+			$list.append( buildShabbatTimeRow( t, i ) );
 		} );
 		$wrap.append( $list );
 		$wrap.append( '<button type="button" class="button mjml-svc-add">+ Add time</button>' );
@@ -1276,7 +1292,8 @@ jQuery( function ( $ ) {
 			.toggleClass( 'is-subheading', isSub )
 			.toggleClass( 'is-hidden', !! item.hidden );
 		if ( opts.drag ) {
-			$row.append( '<span class="mjml-svc-drag dashicons dashicons-move" title="Drag to reorder or move between columns"></span>' );
+			$row.append( '<span class="mjml-svc-drag dashicons dashicons-move" title="' +
+				( opts.dragTitle || 'Drag to reorder or move between columns' ) + '"></span>' );
 		}
 		$row.append( $( '<input type="text" class="mjml-svc-label">' )
 			.attr( 'placeholder', isSub ? 'Sub-heading' : 'Label (bold)' )
@@ -1308,7 +1325,10 @@ jQuery( function ( $ ) {
 		$wrap.append( '<p class="mjml-field-label">Service items</p>' );
 		var $list = $( '<div class="mjml-repeat-list"></div>' );
 		( block[ key ] || [] ).forEach( function(item, i) {
-			$list.append( buildServiceRow( item, i, { notesPlaceholder: 'Notes (after time)' } ) );
+			$list.append( buildServiceRow( item, i, {
+				drag: true, duplicate: true, dragTitle: 'Drag to reorder',
+				notesPlaceholder: 'Notes (after time)',
+			} ) );
 		} );
 		$wrap.append( $list );
 		$wrap.append( svcAddButtons() );
@@ -1396,6 +1416,46 @@ jQuery( function ( $ ) {
 		} );
 	}
 
+	// Blocks whose fields hold one sortable repeating list, and the key it sits
+	// under. (service_list_two has two connected lists — see initTwoColSortables.)
+	var SINGLE_LIST_KEYS = { shabbat_times: 'times', service_list: 'items' };
+
+	function initBlockSortables( blockId, type ) {
+		if ( type === 'service_list_two' ) { initTwoColSortables( blockId ); return; }
+		if ( SINGLE_LIST_KEYS[ type ] ) initRepeatSortable( blockId, SINGLE_LIST_KEYS[ type ] );
+	}
+
+	// Reorder one repeating list by dragging, mirroring initTwoColSortables but
+	// without the cross-column connection: each row keeps its original array
+	// index in data-index, so on drop we re-derive block[key] from the DOM order.
+	function initRepeatSortable( blockId, key ) {
+		var $row  = $( '#mjml-blocks-list .mjml-block-row[data-id="' + blockId + '"]' );
+		var block = blocks.find( function(b) { return b.id === blockId; } );
+		if ( ! block || ! Array.isArray( block[ key ] ) ) return;
+		var $list = $row.find( '.mjml-repeat[data-key="' + key + '"] > .mjml-repeat-list' );
+		if ( ! $list.length ) return;
+
+		if ( $list.data( 'ui-sortable' ) ) $list.sortable( 'destroy' );
+		$list.sortable( {
+			handle:               '.mjml-svc-drag',
+			axis:                 'y',
+			items:                '> .mjml-repeat-row',
+			placeholder:          'mjml-sortable-placeholder',
+			forcePlaceholderSize: true,
+			tolerance:            'pointer',
+			update: function() {
+				var reordered = [];
+				$list.find( '> .mjml-repeat-row' ).each( function() {
+					var idx = parseInt( $( this ).attr( 'data-index' ), 10 );
+					if ( block[ key ][ idx ] ) reordered.push( block[ key ][ idx ] );
+				} );
+				block[ key ] = reordered;
+				rebuildBlockFields( block );
+				markDirty();
+			},
+		} );
+	}
+
 	function updateNavbarPreview( $container ) {
 		var navHeaders = blocks.filter( function(b) { return b.type === 'section_header' && b.include_in_nav && ! b.hidden; } );
 		var $preview   = $container.find( '.mjml-navbar-preview' );
@@ -1441,7 +1501,7 @@ jQuery( function ( $ ) {
 
 		blocks.forEach( function(b) {
 			$list.append( renderBlock(b) );
-			if ( b.type === 'service_list_two' ) initTwoColSortables( b.id );
+			initBlockSortables( b.id, b.type );
 		} );
 
 		// (Re-)initialise sortable
@@ -1830,7 +1890,7 @@ jQuery( function ( $ ) {
 			} else {
 				var key = $( this ).closest( '.mjml-repeat' ).data( 'key' );
 				if ( key === 'times' ) {
-					block.times.push( { label: '', detail: '', time: '', bold: false } );
+					block.times.push( { label: '', detail: '', time: '', notes: '', bold: false } );
 				} else {
 					block[ key ].push( { label: '', color: '', time: '', notes: '' } );
 				}
@@ -1903,8 +1963,8 @@ jQuery( function ( $ ) {
 			var $entry = $( this ).closest( '.mjml-repeat-row' );
 			var index  = parseInt( $entry.attr( 'data-index' ), 10 );
 			var side   = $entry.closest( '.mjml-twocol-side' ).data( 'side' );
-			if ( ! side || ! block[ side ] ) return;
-			var arr = block[ side ].items;
+			var key    = $entry.closest( '.mjml-repeat' ).data( 'key' );
+			var arr    = side && block[ side ] ? block[ side ].items : block[ key ];
 			if ( ! arr || ! arr[ index ] ) return;
 			arr.splice( index + 1, 0, JSON.parse( JSON.stringify( arr[ index ] ) ) );
 			rebuildBlockFields( block );
@@ -1919,7 +1979,7 @@ jQuery( function ( $ ) {
 		$fields.empty().append( buildFields( block ) );
 		if ( wasOpen ) $fields.show();
 		$row.find( '.mjml-block-summary' ).text( blockSummary( block ) );
-		if ( block.type === 'service_list_two' ) initTwoColSortables( block.id );
+		initBlockSortables( block.id, block.type );
 	}
 
 	// ── Add block ────────────────────────────────────────────────────────────
@@ -2644,11 +2704,16 @@ jQuery( function ( $ ) {
 
 	function renderShabbatTimes( block ) {
 		var subtitle = block.subtitle ? '<br /><span style="font-weight:normal">' + block.subtitle + '</span>' : '';
-		var lis = ( block.times || [] ).map( function(t) {
+		var lis = ( block.times || [] ).filter( function(t) {
+			return t && ! t.hidden;
+		} ).map( function(t) {
 			var label = t.bold ? '<strong>' + esc( t.label ) + '</strong>' : esc( t.label );
-			var detail = t.detail ? ' <em>' + esc( t.detail ) + '</em>' : '';
+			var detail = t.detail ? ' <em>' + escInline( t.detail ) + '</em>' : '';
 			var time   = t.time   ? ' ' + esc( t.time ) : '';
-			return '<li>' + label + detail + time + '</li>';
+			// Second free-text field, same italic treatment as the detail but on
+			// the far side of the time (e.g. "8.09pm <em>in the Beis Midrash</em>").
+			var notes  = t.notes  ? ' <em>' + escInline( t.notes ) + '</em>' : '';
+			return '<li>' + label + detail + time + notes + '</li>';
 		} ).join( '' );
 		return '<mj-section><mj-column>' +
 			'<mj-text padding-bottom="0"><h3>' + esc( block.parsha ) + subtitle + '</h3>' +
@@ -2913,6 +2978,23 @@ jQuery( function ( $ ) {
 		return String( str || '' )
 			.replace( /&/g, '&amp;' ).replace( /"/g, '&quot;' )
 			.replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
+	}
+
+	// Tags the free-text note fields are allowed to carry through as real markup.
+	var INLINE_PASS_TAGS = [ 'strong', 'b', 'em', 'i' ];
+
+	// Like esc(), but a short list of inline tags survives. Everything is escaped
+	// first and only these are put back, so "<br>" gives a line break while a
+	// stray "&" or "<" still comes out as an entity instead of raw markup.
+	// Line breaks are normalised to <br /> however they were typed.
+	function escInline( str ) {
+		var out = esc( str ).replace( /&lt;br\s*\/?\s*&gt;/gi, '<br />' );
+		INLINE_PASS_TAGS.forEach( function( tag ) {
+			out = out.replace( new RegExp( '&lt;(/?)' + tag + '&gt;', 'gi' ), function( m, slash ) {
+				return '<' + slash + tag + '>';
+			} );
+		} );
+		return out;
 	}
 
 	// If the HTML is a single top-level <p>...</p>, return its inner content;

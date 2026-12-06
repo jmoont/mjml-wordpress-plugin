@@ -494,7 +494,8 @@ body.mjml-eb-resizing #mjml-preview-frame { pointer-events: none; }
 .mjml-repeat-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
 .mjml-repeat-row {
 	display: grid;
-	grid-template-columns: 1.2fr 1fr 80px 1.5fr auto auto;
+	/* drag handle, label, colour, time, notes, then hide / duplicate / delete */
+	grid-template-columns: auto 1.2fr 1fr 80px 1.5fr auto auto auto;
 	gap: 6px;
 	align-items: center;
 	background: #fff;
@@ -526,9 +527,16 @@ body.mjml-eb-resizing #mjml-preview-frame { pointer-events: none; }
 .mjml-repeat-row.is-subheading {
 	background: #f6f7f7;
 	border-left: 3px solid #2271b1;
-	grid-template-columns: 1.2fr 1fr auto auto;
+	grid-template-columns: auto 1.2fr 1fr auto auto auto;
 }
 .mjml-repeat-row.is-subheading .mjml-svc-label { font-weight: 600; }
+
+/* Shabbat times rows carry the same drag / hide / duplicate controls as
+ * service items, so they need their own column count: drag handle, label,
+ * detail, time, notes, bold toggle, then the three buttons. */
+.mjml-repeat-times .mjml-repeat-row {
+	grid-template-columns: auto 1.2fr 1fr 80px 1fr auto auto auto auto;
+}
 
 .mjml-twocol-svc { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .mjml-twocol-side h4 { margin: 0 0 6px; font-size: 13px; }
@@ -576,6 +584,7 @@ body.mjml-eb-resizing #mjml-preview-frame { pointer-events: none; }
 
 @media (max-width: 980px) {
 	.mjml-repeat-row,
+	.mjml-repeat-times .mjml-repeat-row,
 	.mjml-repeat-row.is-subheading { grid-template-columns: 1fr 1fr; }
 	.mjml-twocol-svc { grid-template-columns: 1fr; }
 }
