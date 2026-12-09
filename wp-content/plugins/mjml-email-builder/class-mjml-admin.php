@@ -116,6 +116,9 @@ class MJML_Admin {
 			// TinyMCE for HTML blocks — 'editor' loads wp.editor.initialize()
 			wp_enqueue_editor();
 			$js_deps[] = 'editor';
+
+			// Heartbeat keeps this tab's edit lock alive (see MJML_Lock).
+			$js_deps[] = 'heartbeat';
 		}
 
 		if ( $settings_hook === $hook_suffix ) {
@@ -161,12 +164,14 @@ class MJML_Admin {
 		$blocks_json   = '[]';
 		$theme_id      = MJML_Themes::default_id();
 		$compiled_html = '';
+		$lock_post_id  = 0;
 		if ( $template_id ) {
 			$post = get_post( $template_id );
 			if ( $post && MJML_Post_Type::POST_TYPE === $post->post_type ) {
 				$blocks_json   = $post->post_content ?: '[]';
 				$theme_id      = MJML_Themes::get_id_for_post( $template_id );
 				$compiled_html = (string) get_post_meta( $template_id, 'mjml_compiled_html', true );
+				$lock_post_id  = $template_id;
 			}
 		}
 
@@ -188,14 +193,7 @@ class MJML_Admin {
 		// like &quot; (common in pasted Word/Outlook markup with data-* attributes).
 		$mjml_eb = array(
 			'ajaxUrl'       => admin_url( 'admin-ajax.php' ),
-			'nonces'        => array(
-				'save'      => wp_create_nonce( self::NONCE_SAVE ),
-				'cache'     => wp_create_nonce( self::NONCE_CACHE ),
-				'delete'    => wp_create_nonce( self::NONCE_DELETE ),
-				'duplicate' => wp_create_nonce( self::NONCE_DUPLICATE ),
-				'archive'   => wp_create_nonce( self::NONCE_ARCHIVE ),
-				'undo'      => wp_create_nonce( self::NONCE_UNDO ),
-			),
+			'nonces'        => self::editor_nonces(),
 			'themes'        => $themes_js,
 			'activeTheme'   => $theme_id,
 			'blocksJson'    => $blocks_json,
@@ -215,10 +213,29 @@ class MJML_Admin {
 				'sessionExpired' => __( 'Your session expired. Copy any unsaved work, then reload this page to carry on editing.', 'mjml-email-builder' ),
 			),
 		);
+		// Only the editor page takes part in locking. Claiming happens here, before
+		// any output, because this is where the page decides edit vs view only.
+		if ( $edit_hook === $hook_suffix ) {
+			$mjml_eb['lock'] = MJML_Lock::page_state( $lock_post_id );
+		}
+
 		wp_add_inline_script(
 			'mjml-eb-admin',
 			'var mjmlEb = ' . wp_json_encode( $mjml_eb ) . ';',
 			'before'
+		);
+	}
+
+	/** Nonces the editor needs; also re-sent on every heartbeat so they never go stale. */
+	public static function editor_nonces(): array {
+		return array(
+			'save'      => wp_create_nonce( self::NONCE_SAVE ),
+			'cache'     => wp_create_nonce( self::NONCE_CACHE ),
+			'delete'    => wp_create_nonce( self::NONCE_DELETE ),
+			'duplicate' => wp_create_nonce( self::NONCE_DUPLICATE ),
+			'archive'   => wp_create_nonce( self::NONCE_ARCHIVE ),
+			'undo'      => wp_create_nonce( self::NONCE_UNDO ),
+			'lock'      => wp_create_nonce( MJML_Lock::NONCE ),
 		);
 	}
 
@@ -283,6 +300,11 @@ class MJML_Admin {
 		$blocks   = wp_unslash( $_POST['blocks'] ?? '[]' );
 		$post_id  = absint( $_POST['post_id'] ?? 0 );
 		$theme_id = sanitize_key( wp_unslash( $_POST['theme_id'] ?? '' ) );
+		$token    = sanitize_text_field( wp_unslash( $_POST['lock_token'] ?? '' ) );
+		$base     = (int) ( $_POST['base_version'] ?? -1 );
+		// "Save my changes as a new email" after losing the lock: the new post is
+		// opened in a fresh page, which claims its own lock, so don't claim one here.
+		$no_lock  = ! empty( $_POST['no_lock'] );
 
 		if ( empty( $title ) ) {
 			wp_send_json_error( array( 'message' => __( 'Template name is required.', 'mjml-email-builder' ) ) );
@@ -309,6 +331,22 @@ class MJML_Admin {
 			if ( ! $existing || MJML_Post_Type::POST_TYPE !== $existing->post_type ) {
 				wp_send_json_error( array( 'message' => __( 'Template not found.', 'mjml-email-builder' ) ), 404 );
 			}
+			// One editor at a time (see MJML_Lock). Refuse rather than overwrite when
+			// another tab holds the email, or when this tab's copy is out of date.
+			$holder = MJML_Lock::held_by_other( $post_id, $token );
+			if ( $holder ) {
+				wp_send_json_error( array(
+					'code'   => 'locked',
+					'holder' => MJML_Lock::describe( $holder ),
+				), 409 );
+			}
+			if ( $base !== MJML_Lock::version( $post_id ) ) {
+				wp_send_json_error( array(
+					'code'   => 'stale',
+					'editor' => MJML_Lock::last_editor( $post_id ),
+				), 409 );
+			}
+
 			// Preserve template/archived status when editing — saving shouldn't promote to publish.
 			$post_data['post_status'] = $existing->post_status;
 			$post_data['ID'] = $post_id;
@@ -324,8 +362,18 @@ class MJML_Admin {
 		// Persist theme assignment (use default if blank/unknown).
 		MJML_Themes::set_for_post( (int) $result, $theme_id );
 
+		$version = MJML_Lock::bump( (int) $result );
+		// A save renews this tab's lock, or claims it on a brand-new email. It never
+		// claims a lock that has lapsed on an existing email — Heartbeat does that,
+		// after checking nobody saved in the gap — so the save beacon a closing tab
+		// sends can't re-lock an email the tab has just released.
+		if ( $token && ! $no_lock && ( ! $post_id || MJML_Lock::get( (int) $result ) ) ) {
+			MJML_Lock::set( (int) $result, $token );
+		}
+
 		wp_send_json_success( array(
 			'post_id'  => $result,
+			'version'  => $version,
 			'edit_url' => add_query_arg( array( 'page' => 'mjml-eb-edit', 'id' => $result ), admin_url( 'admin.php' ) ),
 		) );
 	}
@@ -347,6 +395,13 @@ class MJML_Admin {
 		$existing = get_post( $post_id );
 		if ( ! $existing || MJML_Post_Type::POST_TYPE !== $existing->post_type ) {
 			wp_send_json_error( null, 404 );
+		}
+
+		// The cached HTML belongs with the saved content, so only the tab holding
+		// the edit lock may replace it.
+		$token = sanitize_text_field( wp_unslash( $_POST['lock_token'] ?? '' ) );
+		if ( MJML_Lock::held_by_other( $post_id, $token ) ) {
+			wp_send_json_error( array( 'code' => 'locked' ), 409 );
 		}
 
 		update_post_meta( $post_id, 'mjml_compiled_html', $html );
@@ -401,7 +456,8 @@ class MJML_Admin {
 		}
 
 		// Copy post meta — but skip the cached compile output so the copy starts fresh.
-		$skip_keys = array( 'mjml_compiled_html', 'mjml_last_converted' );
+		// A copy starts unlocked, at version 0, with a fresh compile.
+		$skip_keys = array_merge( array( 'mjml_compiled_html', 'mjml_last_converted' ), MJML_Lock::SKIP_ON_COPY );
 		$meta      = get_post_meta( $post_id );
 		foreach ( $meta as $key => $values ) {
 			if ( in_array( $key, $skip_keys, true ) ) continue;
@@ -491,7 +547,8 @@ class MJML_Admin {
 
 		if ( is_wp_error( $new_id ) ) return $new_id;
 
-		$skip_keys = array( 'mjml_compiled_html', 'mjml_last_converted' );
+		// A copy starts unlocked, at version 0, with a fresh compile.
+		$skip_keys = array_merge( array( 'mjml_compiled_html', 'mjml_last_converted' ), MJML_Lock::SKIP_ON_COPY );
 		$meta      = get_post_meta( $original->ID );
 		foreach ( $meta as $key => $values ) {
 			if ( in_array( $key, $skip_keys, true ) ) continue;
