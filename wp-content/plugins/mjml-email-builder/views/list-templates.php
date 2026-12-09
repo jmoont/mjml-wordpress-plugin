@@ -61,10 +61,30 @@ $template_url = add_query_arg( 'status', 'template', $base_url );
 					$edit_url       = add_query_arg( array( 'page' => 'mjml-eb-edit', 'id' => $t->ID ), admin_url( 'admin.php' ) );
 					$author         = get_user_by( 'id', (int) $t->post_author );
 					$author_name    = $author ? $author->display_name : __( '(unknown)', 'mjml-email-builder' );
+					// Someone has this email open in the editor (see MJML_Lock).
+					$lock         = MJML_Lock::get( $t->ID );
+					$editing_note = '';
+					$editing_warn = '';
+					if ( $lock && get_current_user_id() === $lock['user'] ) {
+						$editing_note = __( 'Open in your editor', 'mjml-email-builder' );
+						$editing_warn = __( 'You have this email open in the editor.', 'mjml-email-builder' );
+					} elseif ( $lock ) {
+						$editing_name = MJML_Lock::describe( $lock )['name'];
+						/* translators: %s: name of the admin editing the email. */
+						$editing_note = sprintf( __( '%s is editing', 'mjml-email-builder' ), $editing_name );
+						/* translators: %s: name of the admin editing the email. */
+						$editing_warn = sprintf( __( '%s is editing this email right now.', 'mjml-email-builder' ), $editing_name );
+					}
 				?>
-				<tr>
+				<tr<?php echo $editing_warn ? ' data-editing="' . esc_attr( $editing_warn ) . '"' : ''; ?>>
 					<td class="column-title column-primary">
 						<strong><a href="<?php echo esc_url( $edit_url ); ?>"><?php echo esc_html( $t->post_title ); ?></a></strong>
+						<?php if ( $editing_note ) : ?>
+							<span class="mjml-eb-editing-note">
+								<span class="dashicons dashicons-lock"></span>
+								<?php echo esc_html( $editing_note ); ?>
+							</span>
+						<?php endif; ?>
 						<div class="row-actions">
 							<span class="edit"><a href="<?php echo esc_url( $edit_url ); ?>"><?php esc_html_e( 'Edit', 'mjml-email-builder' ); ?></a> | </span>
 							<?php if ( $is_template ) : ?>

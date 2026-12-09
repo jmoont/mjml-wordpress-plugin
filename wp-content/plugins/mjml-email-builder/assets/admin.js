@@ -529,7 +529,377 @@ jQuery( function ( $ ) {
 	var MAX_SAVE_RETRY  = 4;
 	var SAVE_RETRY_BASE = 2000;  // ms, doubled per attempt → 2s, 4s, 8s, 16s
 
+	// ── Edit lock ────────────────────────────────────────────────────────────
+	// One person edits an email at a time (MJML_Lock on the server). This tab
+	// either holds the lock and edits, or doesn't and shows the email in view
+	// only: Render Preview, Copy HTML and Copy MJML still work, nothing saves.
+	// Heartbeat renews the lock every 15 s and reports if someone took over.
+	// The server also refuses any save from a tab that doesn't hold the lock or
+	// whose copy is out of date, so the editor never overwrites anyone silently.
+	var lock     = mjmlEb.lock || null;
+	var readOnly = false;
+	// Set when this tab is about to navigate on purpose (take over, reload,
+	// open a rescued copy), so the leave-page prompt and save beacon stand down.
+	var leaving  = false;
+	// Edits this tab had made but couldn't save when it lost the lock.
+	var hasStrandedEdits = false;
+
+	// The inputs view only switches off. Render Preview, Copy HTML, Copy MJML,
+	// the … menu itself and the preview stay live.
+	var EDIT_CONTROLS = '.mjml-eb-builder, #mjml-title, #mjml-theme-select, #mjml-undo-btn, ' +
+		'#mjml-float-undo-btn, #mjml-doc-import-btn, #mjml-clear-all-btn';
+
+	function currentPostId() {
+		var id = parseInt( $( '#mjml-post-id' ).val(), 10 );
+		return id > 0 ? id : 0;
+	}
+
+	function lockTime( ts ) {
+		if ( ! ts ) return '';
+		var d   = new Date( ts * 1000 );
+		var now = new Date();
+		var t   = d.toLocaleTimeString( [], { hour: 'numeric', minute: '2-digit' } );
+		if ( d.toDateString() === now.toDateString() ) return t;
+		return d.toLocaleDateString( [], { weekday: 'long', day: 'numeric', month: 'short' } ) + ' at ' + t;
+	}
+
+	function holderName( who ) {
+		return ( who && who.name ) ? who.name : 'Another admin';
+	}
+
+	function setReadOnly( on ) {
+		readOnly = !! on;
+		$( 'body' ).toggleClass( 'mjml-eb-readonly', readOnly );
+		// `inert` takes the builder (TinyMCE iframes included) out of reach of
+		// mouse and keyboard alike; markDirty() and doSave() bail out as well.
+		$( EDIT_CONTROLS ).each( function() {
+			this.inert = readOnly;
+			if ( readOnly ) this.setAttribute( 'inert', '' );
+			else            this.removeAttribute( 'inert' );
+		} );
+		if ( readOnly ) {
+			clearTimeout( autoSaveTimer );
+			clearTimeout( retryTimer );
+			pendingSave = false;
+			$( '#mjml-undo-btn, #mjml-float-undo-btn' ).prop( 'disabled', true );
+			setStatus( 'View only', 'readonly' );
+		}
+	}
+
+	function goTo( url ) {
+		leaving = true;
+		window.location.href = url;
+	}
+
+	function reloadPage() {
+		leaving = true;
+		window.location.reload();
+	}
+
+	// Drop the one-shot take-over arguments so a manual reload doesn't take over again.
+	( function tidyTakeOverUrl() {
+		if ( ! window.history || ! window.history.replaceState || ! window.URL ) return;
+		var url = new URL( window.location.href );
+		if ( ! url.searchParams.has( 'mjml_take_over' ) ) return;
+		url.searchParams.delete( 'mjml_take_over' );
+		url.searchParams.delete( '_wpnonce' );
+		window.history.replaceState( {}, '', url.toString() );
+	} )();
+
+	// ── Modal ──
+	function closeLockModal() {
+		$( '#mjml-lock-modal' ).remove();
+	}
+
+	// opts: { title, paragraphs: [string], buttons: [{ label, primary, onClick }] }
+	function showLockModal( opts ) {
+		closeLockModal();
+		var $modal  = $( '<div id="mjml-lock-modal" class="mjml-lock-modal">' );
+		var $dialog = $( '<div class="mjml-lock-dialog" role="dialog" aria-modal="true" aria-labelledby="mjml-lock-title">' );
+		$( '<div class="mjml-lock-backdrop">' ).appendTo( $modal );
+		$( '<h2 id="mjml-lock-title">' ).text( opts.title ).appendTo( $dialog );
+		( opts.paragraphs || [] ).forEach( function( p ) {
+			if ( p ) $( '<p>' ).text( p ).appendTo( $dialog );
+		} );
+		var $actions = $( '<div class="mjml-lock-actions">' ).appendTo( $dialog );
+		var $focus   = null;
+		( opts.buttons || [] ).forEach( function( b ) {
+			if ( ! b ) return;
+			var $b = $( '<button type="button" class="button">' )
+				.text( b.label )
+				.toggleClass( 'button-primary', !! b.primary )
+				.on( 'click', function() { b.onClick( $( this ) ); } )
+				.appendTo( $actions );
+			if ( b.primary ) $focus = $b;
+		} );
+		$modal.append( $dialog ).appendTo( 'body' );
+		( $focus || $actions.find( 'button' ).last() ).trigger( 'focus' );
+	}
+
+	// ── Banner ──
+	// opts: { text, buttons: [{ label, primary, onClick }] }, or null to hide.
+	function setLockBanner( opts ) {
+		var $banner = $( '#mjml-lock-banner' );
+		if ( ! opts ) { $banner.remove(); return; }
+		if ( ! $banner.length ) {
+			$banner = $( '<div id="mjml-lock-banner" class="mjml-lock-banner" role="status">' )
+				.insertAfter( '.mjml-eb-topbar' );
+		}
+		$banner.empty()
+			.append( '<span class="dashicons dashicons-lock"></span>' )
+			.append( $( '<span class="mjml-lock-banner-text">' ).text( opts.text ) );
+		( opts.buttons || [] ).forEach( function( b ) {
+			if ( ! b ) return;
+			$( '<button type="button" class="button button-small">' )
+				.text( b.label )
+				.toggleClass( 'button-primary', !! b.primary )
+				.on( 'click', function() { b.onClick( $( this ) ); } )
+				.appendTo( $banner );
+		} );
+	}
+
+	// ── Actions ──
+	function confirmTakeOver( who ) {
+		var name = holderName( who );
+		var self = who && who.isSelf;
+		var paragraphs = self ? [
+			'The other tab or window will switch to view only within about 15 seconds and stop saving. This page will reload with the latest saved version.',
+		] : [
+			name + "'s editor will switch to view only within about 15 seconds and stop saving. You'll start from " + name + "'s last save.",
+			'Anything ' + name + " typed in the last second or two that hadn't saved yet won't be in your copy, but " + name + ' will be offered a way to keep it. ' + name + ' can take the email back the same way.',
+		];
+		if ( hasStrandedEdits ) {
+			paragraphs.push( "Your own unsaved changes on this page will be lost when it reloads. Save them as a new email first if you want to keep them." );
+		}
+		showLockModal( {
+			title:      self ? 'Edit here instead?' : 'Take over from ' + name + '?',
+			paragraphs: paragraphs,
+			buttons:    [
+				{ label: 'Cancel', onClick: closeLockModal },
+				{ label: self ? 'Edit here' : 'Take over', primary: true, onClick: function() { goTo( lock.takeOverUrl ); } },
+			],
+		} );
+	}
+
+	// "Save my changes as a new email": the stranded edits go into a fresh post,
+	// which then opens for editing. The original email is left alone.
+	function saveStrandedAsNew( $btn ) {
+		syncAllEditors();
+		var title = ( $( '#mjml-title' ).val() || '' ).trim() || 'Untitled email';
+		if ( $btn ) $btn.prop( 'disabled', true ).text( 'Saving…' );
+		$.ajax( {
+			url:     mjmlEb.ajaxUrl,
+			type:    'POST',
+			timeout: SAVE_TIMEOUT,
+			data:    {
+				action:   'mjml_save_template',
+				nonce:    mjmlEb.nonces.save,
+				title:    title + ' (unsaved changes)',
+				blocks:   JSON.stringify( blocks ),
+				post_id:  0,
+				theme_id: activeTheme.id,
+				no_lock:  1,
+			},
+		} ).done( function( resp ) {
+			if ( resp && resp.success ) {
+				hasStrandedEdits = false;
+				goTo( resp.data.edit_url );
+			} else {
+				if ( $btn ) $btn.prop( 'disabled', false ).text( 'Save my changes as a new email' );
+				setStatus( mjmlEb.i18n.error + 'could not save a copy. Copy MJML from the … menu to keep your changes.', 'error' );
+			}
+		} ).fail( function() {
+			if ( $btn ) $btn.prop( 'disabled', false ).text( 'Save my changes as a new email' );
+			setStatus( mjmlEb.i18n.error + 'could not save a copy. Copy MJML from the … menu to keep your changes.', 'error' );
+		} );
+	}
+
+	var stayButton    = { label: 'Stay in view only', onClick: closeLockModal };
+	var backButton    = { label: 'Back to Emails', onClick: function() { goTo( lock.listUrl ); } };
+	function rescueButton( primary ) {
+		return hasStrandedEdits ? { label: 'Save my changes as a new email', primary: primary, onClick: saveStrandedAsNew } : null;
+	}
+
+	// ── States ──
+	// Opened while someone else holds the lock.
+	function showLockedOnOpen( who ) {
+		var name = holderName( who );
+		var self = who && who.isSelf;
+		var since = lockTime( who && who.since );
+		showLockModal( {
+			title:      self ? 'You already have this email open' : name + ' is editing this email',
+			paragraphs: self ? [
+				"It's open for editing in another tab or window" + ( since ? ' (since ' + since + ')' : '' ) + '. Editing it here as well would let the two copies overwrite each other.',
+			] : [
+				name + ' has had it open' + ( since ? ' since ' + since : '' ) + ". Only one person can edit an email at a time, so nobody's work gets overwritten.",
+				'You can look at it in view only (Render Preview and Copy HTML still work), or take over editing.',
+			],
+			buttons: [
+				backButton,
+				{ label: 'View only', onClick: closeLockModal },
+				{ label: self ? 'Edit here instead…' : 'Take over…', primary: true, onClick: function() { confirmTakeOver( who ); } },
+			],
+		} );
+		bannerLocked( who );
+	}
+
+	function bannerLocked( who ) {
+		var self = who && who.isSelf;
+		setLockBanner( {
+			text: self
+				? 'View only. This email is open for editing in another tab or window.'
+				: 'View only. ' + holderName( who ) + ' is editing this email.',
+			buttons: [ { label: self ? 'Edit here instead…' : 'Take over…', onClick: function() { confirmTakeOver( who ); } } ],
+		} );
+	}
+
+	function bannerFree() {
+		setLockBanner( {
+			text:    'Nobody is editing this email now.' + ( hasStrandedEdits ? ' Reloading will discard the changes on this page that never saved.' : '' ),
+			buttons: [
+				rescueButton( false ),
+				{ label: 'Start editing', primary: true, onClick: reloadPage },
+			],
+		} );
+	}
+
+	// This tab was editing and someone took over (or the server refused a save
+	// because they had). Freeze, and offer the way out.
+	function freezeLost( who ) {
+		var already = readOnly;
+		if ( ! already ) {
+			hasStrandedEdits = hasStrandedEdits || isDirty || isSaving || pendingSave;
+			setReadOnly( true );
+		}
+		var name = holderName( who );
+		var self = who && who.isSelf;
+		setLockBanner( {
+			text: self
+				? 'View only. This email is now being edited in another tab or window.'
+				: 'View only. ' + name + ' took over this email.',
+			buttons: [
+				rescueButton( false ),
+				{ label: 'Take it back…', onClick: function() { confirmTakeOver( who ); } },
+			],
+		} );
+		if ( already ) return;
+		showLockModal( {
+			title:      self ? 'This email is now being edited in another tab' : name + ' took over this email',
+			paragraphs: [
+				( self ? 'Another tab or window took over editing at ' : name + ' took over at ' ) + lockTime( Date.now() / 1000 ) +
+					". This page is now view only. Nothing you'd already saved has been lost.",
+				hasStrandedEdits ? "Your last few changes hadn't saved yet. You can keep them by saving them as a new email." : '',
+			],
+			buttons: [
+				backButton,
+				stayButton,
+				{ label: 'Take it back…', onClick: function() { confirmTakeOver( who ); } },
+				rescueButton( true ),
+			],
+		} );
+	}
+
+	// Someone saved while this tab's lock had lapsed (a laptop that slept, a
+	// dropped connection), so this copy is out of date.
+	function freezeStale( editor ) {
+		var already = readOnly;
+		if ( ! already ) {
+			hasStrandedEdits = hasStrandedEdits || isDirty || isSaving || pendingSave;
+			setReadOnly( true );
+		}
+		setLockBanner( {
+			text:    'View only. This page has an older copy of the email.',
+			buttons: [ rescueButton( false ), { label: 'Reload', primary: ! hasStrandedEdits, onClick: reloadPage } ],
+		} );
+		if ( already ) return;
+		var who = ( editor && editor.isSelf ) ? 'You saved changes from another tab or window' : holderName( editor ) + ' saved changes';
+		var at  = editor && editor.time ? ' at ' + lockTime( editor.time ) : '';
+		showLockModal( {
+			title:      'This email was changed somewhere else',
+			paragraphs: [
+				who + at + ' while this page had an older copy. To avoid overwriting them, this page is now view only.',
+				hasStrandedEdits
+					? "Your last few changes hadn't saved yet. Save them as a new email to keep them, or reload to pick up the latest version."
+					: 'Reload to edit the latest version.',
+			],
+			buttons: [ stayButton, rescueButton( true ), { label: 'Reload', primary: ! hasStrandedEdits, onClick: reloadPage } ],
+		} );
+	}
+
+	function freezeGone() {
+		if ( readOnly && $( '#mjml-lock-banner' ).data( 'gone' ) ) return;
+		hasStrandedEdits = hasStrandedEdits || isDirty || isSaving || pendingSave;
+		setReadOnly( true );
+		setLockBanner( { text: 'This email has been deleted.', buttons: [ rescueButton( false ) ] } );
+		$( '#mjml-lock-banner' ).data( 'gone', true );
+		showLockModal( {
+			title:      'This email has been deleted',
+			paragraphs: [ 'Someone deleted it while you had it open.', hasStrandedEdits ? 'You can still save what is on this page as a new email.' : '' ],
+			buttons:    [ backButton, rescueButton( true ) ],
+		} );
+	}
+
+	// A save refused with 409: someone holds the lock, or this copy is stale.
+	function handleSaveConflict( data ) {
+		if ( data && data.code === 'locked' ) freezeLost( data.holder );
+		else                                  freezeStale( data && data.editor );
+	}
+
+	// ── Heartbeat ──
+	function onLockTick( r ) {
+		if ( ! r ) return;
+		if ( r.nonces ) $.extend( mjmlEb.nonces, r.nonces );
+		switch ( r.status ) {
+			case 'lost':   freezeLost( r.holder );  break;
+			case 'stale':  freezeStale( r.editor ); break;
+			case 'gone':   freezeGone();            break;
+			case 'locked': if ( ! $( '#mjml-lock-banner' ).data( 'gone' ) && ! hasStrandedEdits ) bannerLocked( r.holder ); break;
+			case 'free':   bannerFree();            break;
+		}
+	}
+
+	if ( lock ) {
+		if ( window.wp && wp.heartbeat ) {
+			wp.heartbeat.interval( lock.interval || 15 );
+			$( document ).on( 'heartbeat-send.mjmlLock', function( e, data ) {
+				var postId = currentPostId();
+				if ( ! postId ) return; // a new email has nothing to lock until its first save
+				data.mjml_lock = {
+					post_id: postId,
+					token:   lock.token,
+					mode:    readOnly ? 'view' : 'edit',
+					version: lock.version,
+				};
+			} );
+			$( document ).on( 'heartbeat-tick.mjmlLock', function( e, data ) {
+				if ( data && data.mjml_lock ) onLockTick( data.mjml_lock );
+			} );
+		}
+
+		// Hand the lock back as soon as the page goes, rather than making the next
+		// person wait out the 5 minutes. pagehide, not beforeunload: the latter
+		// also fires when the user answers "Stay" to the leave prompt.
+		window.addEventListener( 'pagehide', function() {
+			var postId = currentPostId();
+			if ( readOnly || ! postId || ! navigator.sendBeacon ) return;
+			var data = new FormData();
+			data.append( 'action',  'mjml_release_lock' );
+			data.append( 'nonce',   mjmlEb.nonces.lock );
+			data.append( 'post_id', postId );
+			data.append( 'token',   lock.token );
+			navigator.sendBeacon( mjmlEb.ajaxUrl, data );
+		} );
+
+		if ( lock.mode === 'view' ) {
+			setReadOnly( true );
+			showLockedOnOpen( lock.holder );
+		}
+	}
+
+
 	function markDirty() {
+		// View only: nothing this tab does gets saved.
+		if ( readOnly ) return;
 		isDirty = true;
 		// A fresh edit invalidates the undo chain so the next click refetches the
 		// up-to-date revisions list. While we're applying an undo we set
@@ -577,6 +947,7 @@ jQuery( function ( $ ) {
 	}
 
 	function doSave( onDone, isRetry ) {
+		if ( readOnly ) return;
 		syncAllEditors();
 
 		// Anything other than the backoff timer asking for a save — an auto-save
@@ -615,11 +986,14 @@ jQuery( function ( $ ) {
 				blocks:   JSON.stringify( blocks ),
 				post_id:  $( '#mjml-post-id' ).val(),
 				theme_id: activeTheme.id,
+				lock_token:   lock ? lock.token : '',
+				base_version: lock ? lock.version : 0,
 			},
 		} )
 		.done( function( resp ) {
 			if ( resp && resp.success ) {
 				saveRetries = 0;
+				if ( lock && resp.data.version ) lock.version = resp.data.version;
 				if ( ! isDirty ) setStatus( mjmlEb.i18n.saved, 'saved' );
 				$( '#mjml-post-id' ).val( resp.data.post_id );
 				if ( window.history && window.history.replaceState ) {
@@ -654,6 +1028,12 @@ jQuery( function ( $ ) {
 		} )
 		.fail( function( xhr ) {
 			isDirty = true;
+			// Another tab holds the email, or this copy is out of date. Retrying
+			// can't fix either; hand over to the lock UI instead.
+			if ( xhr && 409 === xhr.status ) {
+				handleSaveConflict( xhr.responseJSON && xhr.responseJSON.data );
+				return;
+			}
 			scheduleSaveRetry( xhr, onDone );
 		} )
 		.always( function() {
@@ -672,6 +1052,15 @@ jQuery( function ( $ ) {
 	// so the data still hits the server even if the user clicks "Leave" or the
 	// in-flight XHR gets aborted by the navigation.
 	window.addEventListener( 'beforeunload', function( e ) {
+		if ( leaving ) return;
+		// View only never saves, but still warn when edits made before this tab
+		// lost the lock would go with it.
+		if ( readOnly ) {
+			if ( ! hasStrandedEdits ) return;
+			e.preventDefault();
+			e.returnValue = '';
+			return '';
+		}
 		if ( ! ( isDirty || isSaving || pendingSave ) ) return;
 
 		if ( navigator.sendBeacon ) {
@@ -684,6 +1073,10 @@ jQuery( function ( $ ) {
 			data.append( 'blocks',   JSON.stringify( blocks ) );
 			data.append( 'post_id',  $( '#mjml-post-id' ).val() );
 			data.append( 'theme_id', activeTheme.id );
+			if ( lock ) {
+				data.append( 'lock_token',   lock.token );
+				data.append( 'base_version', lock.version );
+			}
 			navigator.sendBeacon( mjmlEb.ajaxUrl, data );
 		}
 
@@ -2277,7 +2670,8 @@ jQuery( function ( $ ) {
 		// when nothing about the output had changed. Only send it when it differs
 		// from what the server already holds.
 		var postId = $( '#mjml-post-id' ).val();
-		if ( postId && postId !== '0' && cleanHtml !== lastCachedHtml ) {
+		// View only leaves the cached HTML to whoever is editing.
+		if ( postId && postId !== '0' && cleanHtml !== lastCachedHtml && ! readOnly ) {
 			lastCachedHtml = cleanHtml;
 			$.ajax( {
 				url:     mjmlEb.ajaxUrl,
@@ -2288,6 +2682,7 @@ jQuery( function ( $ ) {
 					nonce:   mjmlEb.nonces.cache,
 					post_id: postId,
 					html:    cleanHtml,
+					lock_token: lock ? lock.token : '',
 				},
 			} ).fail( function() {
 				// Forget what we claimed to have cached so the next compile retries.
@@ -2420,6 +2815,8 @@ jQuery( function ( $ ) {
 	$( '#mjml-convert-btn' ).on( 'click', function() {
 		clearTimeout( autoSaveTimer );
 		forcePreviewScroll = true;
+		// View only renders what's on the page without trying to save it.
+		if ( readOnly ) { doCompile( false ); return; }
 		doSave();
 	} );
 
@@ -2492,9 +2889,10 @@ jQuery( function ( $ ) {
 		}
 		if ( confirmMsg && ! confirm( confirmMsg ) ) return;
 		// Flush any pending edits so the duplicate captures the latest content.
+		// View only has nothing to flush: the copy is made from the saved email.
 		clearTimeout( autoSaveTimer );
 		$btn.prop( 'disabled', true ).text( busyLabel );
-		doSave( function() {
+		( readOnly ? function( cb ) { cb(); } : doSave )( function() {
 			$.post( mjmlEb.ajaxUrl, {
 				action:  action,
 				nonce:   mjmlEb.nonces.archive,
@@ -2689,9 +3087,19 @@ jQuery( function ( $ ) {
 	} )();
 
 	// ── List page: delete, duplicate, archive ───────────────────────────────
+	// Rows carry data-editing ("Sarah is editing this email right now.") while
+	// someone has the email open in the editor.
+	function confirmWhileEditing( $link, verb ) {
+		var warning = $link.closest( 'tr' ).attr( 'data-editing' );
+		if ( ! warning ) return true;
+		return confirm( warning + ' ' + verb + ' it anyway?' );
+	}
+
 	$( '.mjml-delete-template' ).on( 'click', function( e ) {
 		e.preventDefault();
-		if ( ! confirm( mjmlEb.i18n.confirmDel ) ) return;
+		var editing = $( this ).closest( 'tr' ).attr( 'data-editing' );
+		if ( editing ) { if ( ! confirmWhileEditing( $( this ), 'Delete' ) ) return; }
+		else if ( ! confirm( mjmlEb.i18n.confirmDel ) ) return;
 		var postId = $( this ).data( 'id' );
 		var $row   = $( this ).closest( 'tr' );
 		$.post( mjmlEb.ajaxUrl, {
@@ -2745,6 +3153,7 @@ jQuery( function ( $ ) {
 		var $link  = $( this );
 		var $row   = $link.closest( 'tr' );
 		var action = $link.hasClass( 'mjml-archive-template' ) ? 'mjml_archive_template' : 'mjml_unarchive_template';
+		if ( 'mjml_archive_template' === action && ! confirmWhileEditing( $link, 'Archive' ) ) return;
 		$.post( mjmlEb.ajaxUrl, {
 			action:  action,
 			nonce:   mjmlEb.nonces.archive,

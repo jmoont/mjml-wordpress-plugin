@@ -4,7 +4,7 @@ Tags: mjml, email, templates, newsletter
 Requires at least: 5.8
 Tested up to: 6.5
 Requires PHP: 7.4
-Stable tag: 2.4.30
+Stable tag: 2.4.31
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,7 @@ Compilation happens entirely in your browser using `mjml-browser`, so the plugin
 * **Browser-side compile** — uses the bundled `mjml-browser` CDN library; no API key required.
 * **Multiple themes** — bundle global styles, header, and footer into named themes; pick one per email or change the default. The active theme drives the WYSIWYG Format dropdown so its classes are one click away.
 * **Auto-save with undo** — debounced 1.5 s auto-save with conflict-free retry, an `unload` beacon so changes survive a tab close, and an Undo button that walks back through the last 10 revisions (title, blocks, and theme).
+* **One editor at a time** — an email open in one admin's editor is locked to them; anyone else who opens it gets view only (Render Preview and Copy HTML still work) with a Take over button. Saves from a tab that has lost the lock, or that holds an out-of-date copy, are refused rather than overwriting anyone's work.
 * **Live preview** — sticky preview panel renders the compiled HTML in a sandboxed iframe, in a draggable split you can resize (the width is remembered), and it scrolls to the block you're editing on each re-render.
 * **Section-aware navbar** — section headers can opt in to the navigation menu; an optional override sets a different label; the navbar lead-in text and spacers are configurable.
 * **Author + archive** — list view shows the author and supports archiving emails to a separate Archived tab.
@@ -73,6 +74,15 @@ Use **Settings → Export** to download a JSON bundle containing your themes plu
 Yes. The preview iframe runs with `sandbox="allow-same-origin"` only — scripts inside the email cannot execute. Email clients don't run scripts either, so this matches real-world behaviour.
 
 == Changelog ==
+
+= 2.4.31 =
+* New: only one person can edit an email at a time. Opening an email someone else is editing shows who has it and since when, and opens it in view only: the blocks, title and theme are locked, but Render Preview, Copy HTML and Copy MJML still work. A banner keeps a "Take over…" button to hand, and says when the other person has finished.
+* Take over asks first and says what it will do: the other person's editor switches to view only within about 15 seconds and stops saving, and you start from their last save. They are told who took over and when, and can take it back the same way. If they had typed anything in the second or two before autosave would have run, they get "Save my changes as a new email" so it isn't lost.
+* The lock follows the browser tab, not the login, so the same admin with an email open in two tabs or on two computers is warned too ("You already have this email open").
+* The lock is kept alive by WordPress Heartbeat every 15 seconds and handed back the moment the editor is closed. A tab that goes silent for 5 minutes (a closed laptop, a lost connection) loses it, so nobody stays locked out.
+* Every save now names the version it was based on, and the server refuses a save that would overwrite newer work: for example from a laptop that slept while someone else edited. That tab switches to view only and offers Reload or "Save my changes as a new email".
+* The Emails list shows "Sarah is editing" beside an email that is open in someone's editor, and Archive or Delete on it asks first.
+* Heartbeat also refreshes the editor's security tokens, so a tab left open overnight can still save in the morning instead of saying the session expired.
 
 = 2.4.30 =
 * "Import from doc" can now update the email you already have instead of only building new blocks. The new default, "Update this email", matches each section of the week's paste to the block that holds it and fills that block in, leaving everything else alone — so the standing content (BES Care, CRP, Safeguarding, the Daf Hashavua links) and the service-item libraries survive an import. Appending and replacing are still there as the other two options.

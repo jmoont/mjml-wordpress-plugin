@@ -816,3 +816,68 @@ body.mjml-eb-resizing #mjml-preview-frame { pointer-events: none; }
 	padding-top: 10px;
 	border-top: 1px dashed #dcdcde;
 }
+
+/* ── Edit lock (one editor per email) ─────────────────────────────────────── */
+.mjml-lock-banner {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin: 0 0 16px;
+	padding: 8px 12px;
+	background: #f0f6fc;
+	border-left: 4px solid #72aee6;
+	border-radius: 0 3px 3px 0;
+	font-size: 13px;
+	color: #1d2327;
+}
+.mjml-lock-banner .dashicons { color: #2271b1; }
+.mjml-lock-banner-text { flex: 1 1 auto; }
+
+/* View only: the builder is inert (no clicks, no typing); dim it so that reads. */
+.mjml-eb-readonly .mjml-eb-builder,
+.mjml-eb-readonly #mjml-title,
+.mjml-eb-readonly #mjml-theme-select { opacity: 0.6; }
+.mjml-eb-readonly .mjml-eb-builder { cursor: not-allowed; }
+
+.mjml-lock-modal {
+	position: fixed;
+	inset: 0;
+	z-index: 100001;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+.mjml-lock-backdrop {
+	position: absolute;
+	inset: 0;
+	background: rgba( 0, 0, 0, 0.5 );
+}
+.mjml-lock-dialog {
+	position: relative;
+	width: min( 520px, calc( 100vw - 40px ) );
+	padding: 20px 24px 16px;
+	background: #fff;
+	border-radius: 6px;
+	box-shadow: 0 10px 40px rgba( 0, 0, 0, 0.3 );
+}
+.mjml-lock-dialog h2 { margin: 0 0 8px; }
+.mjml-lock-dialog p { margin: 0 0 10px; font-size: 13px; color: #3c434a; }
+.mjml-lock-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 16px;
+}
+
+/* Emails list: "Sarah is editing" beside the title. */
+.mjml-eb-editing-note {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	margin-left: 6px;
+	font-size: 12px;
+	color: #996800;
+}
+.mjml-eb-editing-note .dashicons { font-size: 14px; width: 14px; height: 14px; }
